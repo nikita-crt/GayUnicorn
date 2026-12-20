@@ -55,4 +55,5 @@ sigue siendo el de LEGO (`.fib`, `.fmv`, History): adaptarlo después.
 
 ## Estado (2026-12-20)
 
-Repo creado (local, sin GitHub). Falta: generar el corpus, adaptar direcciones y bootear.
+Repo público https://github.com/santiagoarce-rgb/GayUnicorn (remoto `origin`). Workflows de AppImage/Windows solo
+manuales hasta adaptar el launcher. Falta: generar el corpus, adaptar direcciones y bootear.
