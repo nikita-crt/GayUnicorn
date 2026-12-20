@@ -3103,7 +3103,8 @@ void Window::frame() {
     const float margin = 40 * scale_;
     float column = view->Size.x - 2 * margin;
     if (logo_ != nullptr) {
-        const float width = std::min(290 * scale_, view->Size.x * 0.36f);
+        // A tall logo is narrowed so it never reaches the header.
+        const float width = std::min({290 * scale_, view->Size.x * 0.36f, view->Size.y * 0.7f * logo_size_.x / logo_size_.y});
         const float height = width * logo_size_.y / logo_size_.x;
         const ImVec2 corner{view->Pos.x + view->Size.x - margin - width, view->Pos.y + (view->Size.y - height) * 0.5f};
         ImGui::GetWindowDrawList()->AddImage(reinterpret_cast<ImTextureID>(logo_), corner,
