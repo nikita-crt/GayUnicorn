@@ -1,11 +1,13 @@
 <div align="center">
 
+<img src="docs/assets/gay-unicorn.svg" alt="Gay Unicorn — a unicorn with a rainbow mane and a golden horn under a rainbow, with round pegs and a silver ball" width="300">
+
 # Gay Unicorn
 
 **Peggle** (PSP · PopCap · `NPEG00038`), on its way to running natively on PC.<br>
 The game's MIPS code is translated to C++ ahead of time and compiled for your CPU. No emulator, no JIT.
 
-![Status](https://img.shields.io/badge/status-just%20started-lightgrey)
+![Status](https://img.shields.io/badge/status-playable%20first%20level-yellow)
 ![Platform](https://img.shields.io/badge/platform-Linux-informational)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
 ![Vulkan](https://img.shields.io/badge/graphics-Vulkan-AC162C?logo=vulkan&logoColor=white)
@@ -15,7 +17,15 @@ The game's MIPS code is translated to C++ ahead of time and compiled for your CP
 
 ## Status
 
-Just started: the EBOOT is decrypted and the profile is set up. It does not boot yet.
+First day (2026-12-20): it boots through the logos and the title screen, makes a profile (the game's own keyboard),
+saves to the memory stick, and the first Adventure stage can be played: aim, shoot, pegs light up and the score counts.
+Sound and the rest of the game are not checked yet.
+
+<p align="center">
+  <img src="docs/assets/screenshots/title.png" width="32%" alt="Title screen">
+  <img src="docs/assets/screenshots/adventure.png" width="32%" alt="Adventure menu">
+  <img src="docs/assets/screenshots/stage-one.png" width="32%" alt="Stage one, a shot on its way">
+</p>
 
 ## How it works
 

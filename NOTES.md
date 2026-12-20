@@ -9,6 +9,26 @@ Las entradas de Peggle van arriba; debajo sigue la bitácora heredada de Spooky 
 - Fork de Spooky Cerberus: el perfil `legohp` pasa a `peggle` (binario `PeggleNative`); las direcciones de LEGO siguen
   ahí hasta bootear.
 
+## 2026-12-20 — del EBOOT al primer nivel
+
+- Corpus: 188 units en ~21 s (19 576 semillas). Entrada `0x08A2AEF4` (0x08804000 + 0x226EF4); la imagen termina en
+  `0x08B60EE0`, así que la página del host va en `[0x08B61000, 0x08B62000)` y la arena desde `0x08B62000`.
+- Quitados los ganchos de LEGO en direcciones fijas: `stop_worker` (0x088B0BB4) y el printf del log (0x089C9E34).
+- Imports nuevos (`host/peggle_system.inc`): `sceRtcGetCurrentTick` / `GetCurrentClockLocalTime` (hora local al
+  arrancar + reloj virtual; el certificado de admisión muestra la fecha), `sceIoOpenAsync`, `CloseAsync`,
+  `SetAsyncCallback`, `ChangeAsyncPriority`, `sceUmdWaitDriveStatWithTimer`, `sceUtilityMsgDialogAbort`.
+- **Pantalla negra tras abrir `legal/popcap_logo.soe`**: Peggle abre cada archivo con `sceIoOpenAsync` y luego
+  `sceIoSetAsyncCallback`, y espera a que el callback le avise. Ahora, al terminar una operación asíncrona (y al poner
+  el callback si ya hay un resultado esperando) se llama el callback en el hilo del juego (`async_finished` en
+  `rengoku_kernel.inc`, `notify_guest_callback` en `spongebob_savedata.cpp`).
+- Resultado: logos → "Thinking about it..." → Press Start → New User (teclado propio del juego) → certificado →
+  menú → Adventure → Stage One con Bjorn → se juega (disparo, picos, puntos). Guarda `DATA00/SECURE.BIN`.
+- Guion headless hasta el nivel 1: `PSPRECOMP_INPUT_SCRIPT=1600-1605=0x8,2200-2205=0x4000,2500-2505=0x8,3000-3005=0x4000,3600-3605=0x4000,4200-4205=0x4000,4800-4805=0x4000,5400-5405=0x4000,6000-6005=0x4000`
+  (con tarjeta en el scratchpad); el nivel se ve hacia el cuadro 5800.
+- Pendiente: sonido (abre `music/morning.at3`, ATRAC3+ heredado de Cyborg Kitty, sin oír), `images/osk_kbd.soe` no
+  existe en el disco (pide `.soe`, en el disco hay `.gim`; el teclado se ve igual), `LevelEditor/stats_cheat.dat`
+  (ruta relativa de desarrollo, falla también en PPSSPP).
+
 ## 2026-12-19 — primer día: de EBOOT cifrado a los menús
 
 - **EBOOT**: cifrado (~PSP); PPSSPP 1.20.4 lo descifra con `[General] DumpFileTypes = 3` (la clave vieja
