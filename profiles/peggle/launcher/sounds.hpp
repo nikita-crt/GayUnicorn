@@ -1,13 +1,15 @@
 #pragma once
 // The museum's sound test: the game's music (catalog.hpp) and its sound effects,
-// 119 VAG sounds (Sony's ADPCM) one after another in one archive file, each
-// with its 48-byte "VAGp" header: data size (big-endian u32 at +0x0C), rate
-// (+0x10) and its file name (+0x20, "001_decision.wav").
+// the VAG sounds (Sony's ADPCM) of peggle.xpr's Sounds folder, one a file
+// ("Sounds/aah.mp2", whatever the name says), each with its 48-byte "VAGp"
+// header: data size (big-endian u32 at +0x0C), rate (+0x10) and the PC game's
+// file name (+0x20, "aah.wav").
 
 #include "archive.hpp"
 #include "catalog.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -17,7 +19,8 @@ namespace gayunicorn {
 struct SoundEntry {
     std::string name;
     bool music{};           // an ATRAC3plus track, else a VAG effect
-    int number{};           // archive file
+    int number{};           // archive file (effects)
+    std::filesystem::path file;  // music: its file on the disc
     std::uint32_t offset{}, size{};
     std::uint32_t rate{};
     double seconds{};       // effects only

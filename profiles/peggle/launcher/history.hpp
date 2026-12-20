@@ -1,10 +1,10 @@
 #pragma once
-// The launcher's History page: the story of LEGO Harry Potter: Years 1-4 and its
-// PSP version, in chapters (a first version: what is well known or on the disc).
+// The launcher's History page: Peggle and its PSP version, in chapters, kept to
+// the project's research document and what can be read on the disc itself.
 //
 // A paragraph is plain text, except:
 //   "> ..."   a quotation           "- ..."   a list item
-//   "# ..."   a small heading       "@versions" / "@disc"   a table
+//   "# ..."   a small heading       "@dates", "@versions", "@disc"   a table
 
 #include <vector>
 
@@ -21,7 +21,7 @@ struct HistoryTable {
     std::vector<const char *> header;
     std::vector<std::vector<const char *>> rows;
 };
-// "@versions", "@disc"; null when unknown.
+// "@dates", "@versions", "@disc"; null when unknown.
 const HistoryTable *history_table(const char *name);
 
 }  // namespace gayunicorn

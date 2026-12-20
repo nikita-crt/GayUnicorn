@@ -1,7 +1,5 @@
 #include "textures.hpp"
 
-#include "lz.hpp"
-
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #define STBI_WRITE_NO_STDIO
 #include <stb_image.h>
@@ -143,23 +141,6 @@ bool pixel_rows(const Plane &plane, std::vector<std::uint32_t> &values) {
     return true;
 }
 
-// The full-screen pictures (the gallery's art) are kept in 512x512 textures, the picture at the top and black rows
-// under it: drop those rows.
-void trim_black_bottom(Image &image) {
-    int height = image.height;
-    const auto black_row = [&](int y) {
-        for (int x = 0; x < image.width; ++x) {
-            const std::uint8_t *p = &image.rgba[(static_cast<std::size_t>(y) * image.width + x) * 4u];
-            if (p[0] != 0u || p[1] != 0u || p[2] != 0u) return false;
-        }
-        return true;
-    };
-    while (height > 1 && black_row(height - 1)) --height;
-    if (height > image.height * 7 / 8) return;  // a picture with a dark edge, not padding
-    image.height = height;
-    image.rgba.resize(static_cast<std::size_t>(image.width) * height * 4u);
-}
-
 }  // namespace
 
 std::optional<Image> decode_gim(const std::uint8_t *data, std::size_t size) {
@@ -201,102 +182,40 @@ TextureLibrary::~TextureLibrary() {
     if (thread_.joinable()) thread_.join();
 }
 
+// Which shelf of the gallery a file goes on, by its package and folder.
+TextureGroup group_of(const std::string &package, const std::string &name) {
+    if (package != "peggle" && package != "data") return TextureGroup::Languages;
+    if (name.rfind("levels/", 0) == 0 || name.rfind("images/levels/", 0) == 0 || name.rfind("images/levelselect/", 0) == 0)
+        return TextureGroup::Levels;
+    if (name.rfind("characters/", 0) == 0 || name.rfind("images/ip/", 0) == 0 || name.rfind("images/story/", 0) == 0)
+        return TextureGroup::Masters;
+    if (name.rfind("fonts/", 0) == 0) return TextureGroup::Fonts;
+    if (name.rfind("images/", 0) == 0) return TextureGroup::Screens;
+    return TextureGroup::Other;
+}
+
 void TextureLibrary::scan() {
     std::map<std::pair<std::size_t, std::size_t>, std::size_t> seen;  // (hash, size) -> place in entries_
     const auto &files = archive_.entries();
     for (std::size_t f = 0u; f < files.size() && !stop_; ++f) {
         progress_ = static_cast<float>(f) / static_cast<float>(files.size());
         const ArchiveEntry &file = files[f];
-        if (file.is("PSMF") || file.is("RIFF")) continue;  // movies and music
+        if (!file.is("MIG.")) continue;
         const std::vector<std::uint8_t> bytes = archive_.read(file);
-        if (bytes.empty()) continue;
-        if (file.is("\x89PNG")) {
-            int width = 0, height = 0, channels = 0;
-            if (stbi_info_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height, &channels) == 0) continue;
-            entries_.push_back({"Picture " + std::to_string(file.number), TextureGroup::Screens, file.number, 0u,
-                                file.size, width, height, "PNG", 1});
+        const std::size_t size = gim_size(bytes.data(), bytes.size());
+        if (size == 0u) continue;
+        Gim gim;
+        walk(bytes.data() + 16, bytes.data() + size, gim, 0);
+        if (gim.image.format < 0) continue;
+        const std::string_view all(reinterpret_cast<const char *>(bytes.data()), size);
+        const auto key = std::make_pair(std::hash<std::string_view>{}(all), size);
+        if (const auto known = seen.find(key); known != seen.end()) {
+            ++entries_[known->second].copies;
             continue;
         }
-        const TextureGroup group = file.is("MIG.") ? TextureGroup::Screens
-                                 : file.is("MSCR") ? TextureGroup::Scenes
-                                 : file.is("OMG.") ? TextureGroup::Models
-                                                   : TextureGroup::Other;
-        const char *kind = group == TextureGroup::Scenes ? "Scene " : group == TextureGroup::Models ? "Model " : "File ";
-        int count = 0;
-        const std::string_view all(reinterpret_cast<const char *>(bytes.data()), bytes.size());
-        // Packed picture lists (the robots' parts' skins).
-        std::vector<std::pair<std::size_t, std::size_t>> packed_ranges;  // not searched again below
-        for (std::size_t at = all.find(".TDL"); at != std::string_view::npos; at = all.find(".TDL", at + 1u)) {
-            if (at < 6u || !is_packed(bytes.data() + at - 6u, bytes.size() - at + 6u)) continue;
-            std::size_t used = 0u;
-            const std::vector<std::uint8_t> list = unpack(bytes.data() + at - 6u, bytes.size() - at + 6u, &used);
-            if (list.size() < 16u || std::memcmp(list.data(), ".TDL", 4) != 0) continue;
-            packed_ranges.emplace_back(at - 6u, at - 6u + used);
-            const std::uint32_t entries = list[4] | (list[5] << 8u) | (list[6] << 16u);
-            for (std::uint32_t k = 0; k < entries && 16u + 24u * k + 24u <= list.size(); ++k) {
-                const std::uint8_t *row = list.data() + 16 + 24 * k;
-                const std::uint32_t size = row[16] | (row[17] << 8u) | (row[18] << 16u), from = row[20] | (row[21] << 8u) | (row[22] << 16u);
-                if (from + size > list.size() || gim_size(list.data() + from, size) == 0u) continue;
-                Gim gim;
-                walk(list.data() + from + 16, list.data() + from + size, gim, 0);
-                if (gim.image.format < 0) continue;
-                const std::string_view picture(reinterpret_cast<const char *>(list.data() + from), size);
-                const auto key = std::make_pair(std::hash<std::string_view>{}(picture), static_cast<std::size_t>(size));
-                if (const auto known = seen.find(key); known != seen.end()) {
-                    ++entries_[known->second].copies;
-                    continue;
-                }
-                seen.emplace(key, entries_.size());
-                TextureEntry entry{std::string(reinterpret_cast<const char *>(row), strnlen(reinterpret_cast<const char *>(row), 16)),
-                                   TextureGroup::Models, file.number, static_cast<std::uint32_t>(at - 6u), static_cast<std::uint32_t>(used),
-                                   gim.image.width, gim.image.height, format_name(gim.image.format), 1, true, from, size};
-                entries_.push_back(std::move(entry));
-            }
-            at += used > 6u ? used - 7u : 0u;
-        }
-        // The names the picture lists give (".TDL": count, then 24 bytes each: name, size, where from the list).
-        std::map<std::size_t, std::string> listed;
-        for (std::size_t at = all.find(".TDL"); at != std::string_view::npos; at = all.find(".TDL", at + 1u)) {
-            if (at + 16u > bytes.size()) break;
-            const std::uint8_t *head = bytes.data() + at;
-            const std::uint32_t entries = head[4] | (head[5] << 8u) | (head[6] << 16u) | (std::uint32_t{head[7]} << 24u);
-            if (entries == 0u || entries > 4096u || at + 16u + 24u * entries > bytes.size()) continue;
-            for (std::uint32_t k = 0; k < entries; ++k) {
-                const std::uint8_t *row = head + 16 + 24 * k;
-                const std::uint32_t from = row[20] | (row[21] << 8u) | (row[22] << 16u) | (std::uint32_t{row[23]} << 24u);
-                listed[at + from] = std::string(reinterpret_cast<const char *>(row), strnlen(reinterpret_cast<const char *>(row), 16));
-            }
-        }
-        for (std::size_t at = all.find(kGimMagic); at != std::string_view::npos; at = all.find(kGimMagic, at + 1u)) {
-            if (std::any_of(packed_ranges.begin(), packed_ranges.end(), [at](const auto &r) { return at >= r.first && at < r.second; })) continue;
-            const std::size_t size = gim_size(bytes.data() + at, bytes.size() - at);
-            if (size == 0u) continue;
-            Gim gim;
-            walk(bytes.data() + at + 16, bytes.data() + at + size, gim, 0);
-            if (gim.image.format < 0) continue;
-            ++count;
-            const auto key = std::make_pair(std::hash<std::string_view>{}(all.substr(at, size)), size);
-            if (const auto known = seen.find(key); known != seen.end()) {
-                ++entries_[known->second].copies;
-                continue;
-            }
-            std::string name = gim.name;
-            if (name.empty())
-                if (const auto found = listed.find(at); found != listed.end()) name = found->second + " (" + std::to_string(file.number) + ")";
-            if (name.empty())
-                name = group == TextureGroup::Screens && at == 0u ? "Picture " + std::to_string(file.number)
-                                                                  : kind + std::to_string(file.number) + " #" + std::to_string(count);
-            seen.emplace(key, entries_.size());
-            TextureEntry entry{name, group, file.number, static_cast<std::uint32_t>(at), static_cast<std::uint32_t>(size),
-                               gim.image.width, gim.image.height, format_name(gim.image.format), 1};
-            if (group == TextureGroup::Screens)  // the size it is shown at
-                if (std::optional<Image> picture = decode_gim(bytes.data() + at, size)) {
-                    trim_black_bottom(*picture);
-                    entry.height = picture->height;
-                }
-            entries_.push_back(std::move(entry));
-            at += size - 1u;
-        }
+        seen.emplace(key, entries_.size());
+        entries_.push_back({archive_.full_name(file), group_of(archive_.part_name(file), file.name), file.number, 0u,
+                            static_cast<std::uint32_t>(size), gim.image.width, gim.image.height, format_name(gim.image.format), 1});
     }
     std::stable_sort(entries_.begin(), entries_.end(),
                      [](const TextureEntry &a, const TextureEntry &b) { return a.group < b.group; });
@@ -309,23 +228,7 @@ std::optional<Image> TextureLibrary::decode(const TextureEntry &entry) const {
     if (file == nullptr) return std::nullopt;
     const std::vector<std::uint8_t> bytes = archive_.read(*file, entry.offset, entry.size);
     if (bytes.empty()) return std::nullopt;
-    if (entry.format == "PNG") {
-        int width = 0, height = 0, channels = 0;
-        stbi_uc *pixels = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height, &channels, 4);
-        if (pixels == nullptr) return std::nullopt;
-        Image image{width, height, std::vector<std::uint8_t>(pixels, pixels + static_cast<std::size_t>(width) * height * 4u)};
-        stbi_image_free(pixels);
-        return image;
-    }
-    std::optional<Image> image;
-    if (entry.packed) {
-        const std::vector<std::uint8_t> list = unpack(bytes.data(), bytes.size());
-        if (static_cast<std::size_t>(entry.inner) + entry.inner_size <= list.size()) image = decode_gim(list.data() + entry.inner, entry.inner_size);
-    } else {
-        image = decode_gim(bytes.data(), bytes.size());
-    }
-    if (image && entry.group == TextureGroup::Screens) trim_black_bottom(*image);
-    return image;
+    return decode_gim(bytes.data(), bytes.size());
 }
 
 }  // namespace gayunicorn

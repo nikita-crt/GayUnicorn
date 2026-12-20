@@ -25,12 +25,12 @@ namespace {
 namespace fs = std::filesystem;
 using Command = std::vector<std::string>;
 
-constexpr const char *kDiscId = "ULUS10500";
-constexpr const char *kExecutableSha256 = "85261c3066eb131b601bae2075b5454046afdd92f0283fb73a0bba451788039a";
-constexpr std::uintmax_t kExecutableSize = 2740816u;
-// Downloadable content, when a game has it, is a save folder next to the disc image. LEGO Harry Potter
-// has none known; the copy is kept from Cyborg Kitty in case one turns up.
-constexpr const char *kDlcFolder = "ULUS10500_DATA0000";
+constexpr const char *kDiscId = "NPEG00038";
+constexpr const char *kExecutableSha256 = "5e9a4ab8b83d366e8577796244dd40813d68b97c1c79158c2070943869a7d772";
+constexpr std::uintmax_t kExecutableSize = 3563904u;
+// Downloadable content, when a game has it, is a save folder next to the disc image. Peggle has none
+// known; the copy is kept from Cyborg Kitty in case one turns up.
+constexpr const char *kDlcFolder = "NPEG00038_DATA0000";
 #ifdef _WIN32
 constexpr const char *kLibrarySuffix = ".dll";
 #else
@@ -159,8 +159,8 @@ std::string build_key(const Locations &where) {
     return psprecomp::sha256_file(file).substr(0u, 16u);
 }
 
-// The DLC as the player keeps it: a folder named ULUS10500_DATA0000 next to the disc image
-// (case and the underscore do not matter: ulus10127data0000 is found too).
+// The DLC as the player keeps it: a folder named NPEG00038_DATA0000 next to the disc image
+// (case and the underscore do not matter: npeg00038data0000 is found too).
 std::optional<fs::path> find_dlc(const fs::path &iso) {
     const auto plain = [](std::string name) {
         std::erase(name, '_');
@@ -222,7 +222,7 @@ void import_disc(const Locations &where, const fs::path &iso, Progress &progress
     const IsoImage::File *info = image.find("PSP_GAME/PARAM.SFO");
     const std::vector<std::uint8_t> sfo = info != nullptr ? image.read(*info) : std::vector<std::uint8_t>{};
     if (std::string(sfo.begin(), sfo.end()).find(kDiscId) == std::string::npos)
-        fail("This is not LEGO Harry Potter: Years 1-4, USA version (ULUS-10500).");
+        fail("This is not Peggle for PSP (NPEG00038).");
 
     std::vector<const IsoImage::File *> wanted;
     std::uint64_t total = 0u;
@@ -276,16 +276,16 @@ void import_executable(const Locations &where, const fs::path &file) {
     if (!is_the_executable(file)) {
         char start[4]{};
         std::ifstream(file, std::ios::binary).read(start, sizeof start);
-        if (std::memcmp(start, "~PSP", 4) == 0) fail("This EBOOT is still encrypted (it is the one on the disc). Use the copy PPSSPP saves, ULUS10500.BIN: see the steps above.");
+        if (std::memcmp(start, "~PSP", 4) == 0) fail("This EBOOT is still encrypted (it is the one on the disc). Use the copy PPSSPP saves, NPEG00038.BIN: see the steps above.");
         // Say why, so a report can tell a wrong file from a different copy of the game.
         std::error_code error;
         const std::uintmax_t size = fs::file_size(file, error);
         if (error) fail("Could not read " + file.string() + ": " + error.message());
         if (size != kExecutableSize)
-            fail("This is not the decrypted EBOOT of LEGO Harry Potter: Years 1-4 (ULUS-10500): it is " +
+            fail("This is not the decrypted EBOOT of Peggle (NPEG00038): it is " +
                  std::to_string(size) + " bytes, the right one is " + std::to_string(kExecutableSize) + ".");
         fail("This file has the right size but different contents (SHA-256 " + psprecomp::sha256_file(file).substr(0u, 16u) +
-             "...). It may come from a modified or patched copy of the game: only the US disc (ULUS-10500) works.");
+             "...). It may come from a modified or patched copy of the game: only Peggle NPEG00038, version 1.00, works.");
     }
     const fs::path partial = where.game() / "EBOOT.partial";
     fs::copy_file(file, partial, fs::copy_options::overwrite_existing);

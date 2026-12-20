@@ -1,9 +1,7 @@
 #pragma once
-// What the launcher shows from the game's archive (archive.hpp): its movies and
-// its music, with names. The archive has none: these come from watching and
-// listening to each file.
-
-#include "archive.hpp"
+// What the launcher plays from the disc: Peggle's music, loose ATRAC3plus files
+// in USRDIR/music, with titles. The disc has no movies: MovieFile and MovieFolder
+// stay for the movie player the launcher shares with Ocean Crab's.
 
 #include <filesystem>
 #include <string>
@@ -12,11 +10,11 @@
 namespace gayunicorn {
 
 struct MovieFile {
-    int number{};       // the archive entry
+    int number{};
     std::string title;
     std::string note;   // a line for its tooltip
     bool background{};  // one of those that play behind the main page
-    std::filesystem::path file;  // a loose file on the disc (LEGO Harry Potter's cutscenes); empty: in the archive
+    std::filesystem::path file;
 };
 
 struct MovieFolder {
@@ -24,20 +22,14 @@ struct MovieFolder {
     std::vector<MovieFile> movies;
 };
 
-// The story first, then the other languages, then the trailers; a movie the list
-// does not know goes to "Other".
-std::vector<MovieFolder> find_movies(const GameArchive &archive);
-// LEGO Harry Potter's cutscenes (USRDIR/cutscenes/y<year>_<level>[_<part>].fmv), by year.
-std::vector<MovieFolder> find_cutscenes(const std::filesystem::path &folder);
-
 struct MusicTrack {
-    int number{-1};  // the archive entry; -1 = the disc's SND0.AT3
+    int number{-1};  // -1 = a loose file (`file`); -2 = the disc's SND0.AT3
     std::string title;
-    std::string code;  // the program's own name for it (BGM_BOSS); empty when it has none
-    std::filesystem::path file;  // a loose file on the disc (LEGO Harry Potter's music/*.at3); empty: in the archive
+    std::string code;  // the file's own name ("beats_12")
+    std::filesystem::path file;
 };
 
-// Every piece of the game's music (44 ATRAC3plus tracks), the title theme first.
-std::vector<MusicTrack> find_music(const GameArchive &archive);
+// USRDIR/music: the opening jingle, the morning tune, Ode to Joy, then the 62 beats in their order.
+std::vector<MusicTrack> find_music(const std::filesystem::path &folder);
 
 }  // namespace gayunicorn
