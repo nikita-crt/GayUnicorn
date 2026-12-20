@@ -1,5 +1,5 @@
-// LEGO Harry Potter: Years 1-4 (ULUS-10500): the system calls that neither SpongeBob nor
-// Rengoku II used. Included by spongebob_profile.cpp after rengoku_kernel.inc, inside its
+// System calls that neither SpongeBob nor Rengoku II used, added by Spooky Cerberus for
+// LEGO Harry Potter: Years 1-4 (ULUS-10500) and kept for Peggle. Included by spongebob_profile.cpp after rengoku_kernel.inc, inside its
 // anonymous namespace, so it sees the thread table, the mutexes and the file table.
 
 // --- Light mutexes (sceKernelCreateLwMutex & co) -------------------------------
@@ -209,8 +209,8 @@ void register_peggle_misc_hle(psprecomp::Runtime &rt) {
             if (!file_table.files.contains(fd)) { ctx.set_gpr(2, 0x80020323u); return; }  // BADF
             psprecomp::AllegrexContext call = ctx;
             rt.invoke_import("IoFileMgrForUser", 0x27EB27B8u, call);  // sceIoLseek, same arguments
-            async_results[fd] = static_cast<std::int64_t>((static_cast<std::uint64_t>(call.gpr[3]) << 32u) | call.gpr[2]);
             ctx.set_gpr(2, 0u);
+            async_finished(rt, ctx, fd, static_cast<std::int64_t>((static_cast<std::uint64_t>(call.gpr[3]) << 32u) | call.gpr[2]));
         });
     // The PSP's screenshot dialog (sceUtilityScreenshot*): not offered. Starting it fails,
     // so the game carries on without it.
@@ -223,48 +223,15 @@ void register_peggle_misc_hle(psprecomp::Runtime &rt) {
 
 // --- Busy-waits the scheduler cannot see ---------------------------------------
 //
-// The threads here take turns (one runs until it blocks or the scheduler steps in at a
-// dispatch boundary). A wait loop that the translator turned into a closed loop inside one
-// function never reaches such a boundary, so the thread it waits for never runs: the game
-// freezes. Each hook below replaces one such function: while the original would spin it
-// gives the turn away and tries again later; once there is nothing to wait for it runs the
-// original translated function unchanged.
-namespace busywait {
+// Spooky Cerberus hooked one of LEGO Harry Potter's wait loops here (a function that spun
+// until another thread answered, which in the translated code never got to run). Peggle
+// has none known yet; see Spooky Cerberus's peggle_kernel.inc history for the pattern.
 
-// 0x088B0BB4 stops a worker thread when its last user lets go (after New Game, as the
-// opening cutscene starts): count - 1, and at 0 (unless state bit 8 says it is already
-// gone) "please stop" = 1, wait for the worker's "stopped" flag, then wait for the thread
-// to end (0x08927B18) and free its two buffers. The worker never got to see "please stop".
-constexpr std::uint32_t kStopWorker = 0x088B0BB4u;
-constexpr std::uint32_t kUsers = 0x089DC858u;       // u32: users left
-constexpr std::uint32_t kStopped = 0x089DC860u;     // u32: set by the worker once it stops
-constexpr std::uint32_t kPleaseStop = 0x089DC864u;  // u32: set here
-constexpr std::uint32_t kState = 0x089DC91Cu;       // bit 8: no worker to stop
-psprecomp::Runtime::RecompiledFunction original_stop_worker = nullptr;
-
-void stop_worker(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
-    psprecomp::GuestMemory &mem = rt.memory();
-    const bool last_user = mem.load32(kUsers) == 1u;
-    const bool has_worker = (mem.load32(kState) & 8u) == 0u;
-    if (last_user && has_worker && mem.load32(kStopped) == 0u && !g_host_call_active) {
-        mem.store32(kPleaseStop, 1u);
-        ctx.pc = kStopWorker;  // come back to the start: nothing was changed but the request
-        yield_current_thread(rt, ctx);
-        return;
-    }
-    ctx.pc = kStopWorker;
-    original_stop_worker(rt, ctx);
-}
-
-void install(psprecomp::Runtime &rt) {
-    original_stop_worker = rt.function_at(kStopWorker);
-    if (original_stop_worker != nullptr) rt.register_function(kStopWorker, &stop_worker, "peggle_stop_worker");
-}
-}  // namespace busywait
+#include "peggle_system.inc"  // Peggle: what none of the three games before it used
 
 void register_peggle_kernel_hle(psprecomp::Runtime &rt) {
+    register_peggle_system_hle(rt);
     register_lwmutex_hle(rt);
     register_peggle_thread_hle(rt);
     register_peggle_misc_hle(rt);
-    busywait::install(rt);
 }

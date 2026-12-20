@@ -24,4 +24,9 @@ void savedata_install(psprecomp::Runtime &rt);
 // Online co-op: the guest plays on a copy of the host's stick (empty = none).
 void set_memory_stick_root(const std::filesystem::path &root);
 
+// Runs a callback made with sceKernelCreateCallback: function(count = 1, notify_arg, its
+// common argument), on the calling thread. False if there is no such callback or it failed.
+bool notify_guest_callback(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &caller,
+                           std::uint32_t callback, std::uint32_t notify_arg);
+
 }  // namespace spongebob

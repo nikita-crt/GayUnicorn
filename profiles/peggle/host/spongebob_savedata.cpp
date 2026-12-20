@@ -469,6 +469,12 @@ const fs::path &memory_stick_root() {
 
 void set_memory_stick_root(const fs::path &root) { g_stick = root; }
 
+bool notify_guest_callback(Runtime &rt, const AllegrexContext &caller, std::uint32_t callback, std::uint32_t notify_arg) {
+    const auto it = g_callbacks.find(callback);
+    if (it == g_callbacks.end()) return false;
+    return host_call_guest(rt, caller, it->second.function, {1u, notify_arg, it->second.common}).ok;
+}
+
 void savedata_install(Runtime &rt) {
     std::error_code error;
     if (memory_stick_root().empty()) {

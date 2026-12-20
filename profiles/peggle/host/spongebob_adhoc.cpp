@@ -1506,6 +1506,12 @@ void adhoc_install(psprecomp::Runtime &rt) {
             s.dialog_status = kDialogFinished;
             ok(ctx);
         });
+    // Peggle: closing the box early ends it the same way.
+    reg(rt, "sceUtility", 0x4928BD96u, "sceUtilityMsgDialogAbort",
+        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx, State &s) {
+            s.dialog_status = kDialogFinished;
+            ok(ctx);
+        });
 }
 
 void adhoc_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &ctx) {

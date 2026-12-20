@@ -390,6 +390,19 @@ void register_thread_extras_hle(psprecomp::Runtime &rt) {
 // read happens at once and the poll finds it finished.
 std::unordered_map<std::int32_t, std::int64_t> async_results;
 
+// sceIoSetAsyncCallback (peggle_system.inc): per fd, the callback to run when an operation
+// finishes, and the argument it gets.
+struct AsyncCallback { std::uint32_t callback{}; std::uint32_t argument{}; };
+std::unordered_map<std::int32_t, AsyncCallback> async_callbacks;
+
+// An asynchronous operation on fd finished with result: keep it for sceIoWaitAsync and, if
+// the game asked for one, run its callback now.
+void async_finished(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &ctx, std::int32_t fd, std::int64_t result) {
+    async_results[fd] = result;
+    if (const auto it = async_callbacks.find(fd); it != async_callbacks.end())
+        notify_guest_callback(rt, ctx, it->second.callback, it->second.argument);
+}
+
 void register_async_io_hle(psprecomp::Runtime &rt) {
     // sceIoReadAsync(fd, buffer, size).
     rt.register_hle("IoFileMgrForUser", 0xA0B5A7C2u,
@@ -404,8 +417,8 @@ void register_async_io_hle(psprecomp::Runtime &rt) {
                 result = std::max<std::streamsize>(it->second.gcount(), 0);
                 it->second.clear();
             }
-            async_results[fd] = result;
             ctx.set_gpr(2, 0u);
+            async_finished(rt, ctx, fd, result);
         });
     // sceIoPollAsync / sceIoWaitAsync / sceIoWaitAsyncCB (fd, result*): 0 = done.
     const auto async_done = [](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
