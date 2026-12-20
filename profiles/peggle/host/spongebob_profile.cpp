@@ -46,6 +46,7 @@
 #include "psprecomp/guest_memory.hpp"
 #include "psprecomp/runtime.hpp"
 
+#include <ctime>
 #include <algorithm>
 #include <bit>
 #include <thread>
@@ -1368,10 +1369,10 @@ struct PartitionBlock {
 struct PartitionTable {
     std::uint32_t next_uid{1u};
     // User partition arena: starts just past the loaded module and grows up
-    // toward the thread stacks. ULUS-10500's image (text+data+bss) ends at
-    // 0x08B14940; [0x08B15000, 0x08B16000) is kept for host-owned guest objects
+    // toward the thread stacks. Peggle's image (text+data+bss) ends at
+    // 0x08B60EE0; [0x08B61000, 0x08B62000) is kept for host-owned guest objects
     // (the photo mode's trampoline).
-    std::uint32_t next_address{0x08B16000u};
+    std::uint32_t next_address{0x08B62000u};
     std::map<std::uint32_t, PartitionBlock> blocks;
 };
 
@@ -3041,7 +3042,7 @@ void log_main_loop_entries(psprecomp::Runtime &, psprecomp::AllegrexContext &,
 }
 
 #include "rengoku_kernel.inc"  // Rengoku II: semaphores, event flags, async reads...
-#include "peggle_kernel.inc"   // LEGO Harry Potter: light mutexes and the rest it adds
+#include "peggle_kernel.inc"   // from Spooky Cerberus: light mutexes and the rest LEGO Harry Potter added
 
 } // namespace
 
@@ -3115,6 +3116,10 @@ void register_game_log(psprecomp::Runtime &rt) {
     static const bool print = std::getenv("PSPRECOMP_GAME_LOG") != nullptr;
     if (coop_online()) return;  // the hook changes the game's timing
     if (!print && !spongebob_render_configuration().diagnostics.capture_game_log) return;
+    // The hook below sits on LEGO Harry Potter's debug printf (0x089C9E34). Peggle's has not
+    // been found yet, and hooking that address in Peggle would replace some other function.
+    constexpr bool kGameLogHookKnown = false;
+    if (!kGameLogHookKnown) return;
     world_log_set_capturing(true);
     rt.register_function(0x089C9E34u,
         [](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
@@ -3219,7 +3224,7 @@ void install_spongebob_profile(psprecomp::Runtime &rt) {
     {
         ThreadRecord main;
         main.uid = 1u;
-        main.entry = 0x08804108u;  // ULUS-10500 module_start
+        main.entry = 0x08A2AEF4u;  // NPEG00038 module_start (0x08804000 + 0x226EF4)
         main.stack_base = 0x09FFFF00u;   // mismo que k0/sp del main.
         main.stack_size = 0u;
         main.state = ThreadState::Running;
@@ -3239,7 +3244,7 @@ void install_spongebob_profile(psprecomp::Runtime &rt) {
     savedata_install(rt);        // Memory Stick: save data, presence, folders.
     adhoc_install(rt);           // ad hoc wireless and the message box (the mini games' Host / Join).
     register_rengoku_kernel_hle(rt);  // Rengoku II: the kernel parts SpongeBob never used.
-    register_peggle_kernel_hle(rt);   // LEGO Harry Potter: what neither of them used.
+    register_peggle_kernel_hle(rt);   // Spooky Cerberus (LEGO Harry Potter): what neither of them used.
 
 
     // PSP kernel syscall dispatch: a `jal 0x00000000` (the thread-return

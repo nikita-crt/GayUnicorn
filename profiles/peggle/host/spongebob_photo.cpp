@@ -30,7 +30,7 @@ constexpr std::uint32_t kSelect = 0x0001u, kStart = 0x0008u, kUp = 0x0010u, kRig
                         kCross = 0x4000u, kSquare = 0x8000u;
 
 // Host scratch memory (CLAUDE.md): the frame-time trampoline.
-constexpr std::uint32_t kFreezeTrampoline = 0x08B15400u;  // host page past the module (spongebob_profile.cpp)
+constexpr std::uint32_t kFreezeTrampoline = 0x08B61400u;  // host page past the module (spongebob_profile.cpp)
 constexpr std::uint32_t kApplicationTimer = 0x38Cu;  // CApplication: the frame timer object
 constexpr std::uint32_t kTimerElapsedSlot = 2u;      // its vfunc_02: seconds since the last frame (f0)
 
