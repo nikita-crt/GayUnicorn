@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/gay-unicorn.svg" alt="Gay Unicorn — a unicorn with a rainbow mane and a golden horn under a rainbow, with round pegs and a silver ball" width="300">
+<img src="docs/assets/gay-unicorn.png" alt="Gay Unicorn — hand-drawn logo: a unicorn with a rainbow mane, between the words Gay and Unicorn" width="300">
 
 # Gay Unicorn
 

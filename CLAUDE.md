@@ -58,6 +58,6 @@ sigue siendo el de LEGO (`.fib`, `.fmv`, History): adaptarlo después.
 Repo público https://github.com/santiagoarce-rgb/GayUnicorn (remoto `origin`). Workflows de AppImage/Windows solo
 manuales hasta adaptar el launcher. **Se juega el primer nivel** (logos, título, perfil, menú, Adventure, Stage One).
 Imports propios en `host/peggle_system.inc`; Peggle espera el callback de cada archivo que abre en segundo plano
-(`async_finished`). Guion headless hasta el nivel en `NOTES.md`. Logo: `docs/assets/gay-unicorn.svg` (de ahí salen
+(`async_finished`). Guion headless hasta el nivel en `NOTES.md`. Logo: `docs/assets/gay-unicorn.png`, dibujado por el usuario (de ahí salen los iconos, sobre negro,
 `packaging/appimage/gayunicorn.png`, `packaging/windows/gayunicorn.ico` y `launcher/logo.bmp`/`icon.bmp`).
 Falta: verificar sonido, el resto de niveles, adaptar el launcher.
