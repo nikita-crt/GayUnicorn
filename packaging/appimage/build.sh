@@ -14,7 +14,7 @@ set -euo pipefail
 source_dir=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
-app="$out/SpookyCerberus.AppDir"
+app="$out/GayUnicorn.AppDir"
 usr="$app/usr"
 CLANG=$(readlink -f "$(command -v "${CLANG:-clang++}")")
 LLD=$(readlink -f "$(command -v "${LLD:-ld.lld}")")
@@ -25,8 +25,8 @@ ffmpeg=${FFMPEG:-$out/ffmpeg}
 [ -f "$ffmpeg/lib/pkgconfig/libavcodec.pc" ] || "$source_dir/packaging/ffmpeg/build.sh" "$ffmpeg"
 export PKG_CONFIG_PATH="$ffmpeg/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 
-cmake -S "$source_dir" -B "$out/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DPSPRECOMP_PROFILE=legohp \
-    -DRENGOKU_LAUNCHER=ON -DPSPRECOMP_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr -DSPOOKYCERBERUS_FFMPEG=ON
+cmake -S "$source_dir" -B "$out/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DPSPRECOMP_PROFILE=peggle \
+    -DRENGOKU_LAUNCHER=ON -DPSPRECOMP_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr -DGAYUNICORN_FFMPEG=ON
 cmake --build "$out/build"
 rm -rf "$app"
 DESTDIR="$app" cmake --install "$out/build" --strip
@@ -86,13 +86,13 @@ for library in libavcodec libavformat libavutil libswscale libswresample; do
     cp -L "$ffmpeg/lib/$library.so" "$usr/lib/$soname"
 done
 strip --strip-unneeded "$usr"/lib/lib{av,sw}*.so* 2>/dev/null || true
-mkdir -p "$usr/share/licenses/spookycerberus"
-cp "$source_dir/LICENSE" "$usr/share/licenses/spookycerberus/"
-cp "$source_dir/packaging/appimage/THIRD_PARTY.md" "$usr/share/licenses/spookycerberus/"
-cp "${ffmpeg}.src"/ffmpeg-*/COPYING.LGPLv2.1 "$usr/share/licenses/spookycerberus/ffmpeg.txt" 2>/dev/null || true
-cp "$source_dir/packaging/appimage/spookycerberus.desktop" "$source_dir/packaging/appimage/spookycerberus.png" "$app/"
-ln -s spookycerberus.png "$app/.DirIcon"
-ln -s usr/bin/SpookyCerberus "$app/AppRun"
+mkdir -p "$usr/share/licenses/gayunicorn"
+cp "$source_dir/LICENSE" "$usr/share/licenses/gayunicorn/"
+cp "$source_dir/packaging/appimage/THIRD_PARTY.md" "$usr/share/licenses/gayunicorn/"
+cp "${ffmpeg}.src"/ffmpeg-*/COPYING.LGPLv2.1 "$usr/share/licenses/gayunicorn/ffmpeg.txt" 2>/dev/null || true
+cp "$source_dir/packaging/appimage/gayunicorn.desktop" "$source_dir/packaging/appimage/gayunicorn.png" "$app/"
+ln -s gayunicorn.png "$app/.DirIcon"
+ln -s usr/bin/GayUnicorn "$app/AppRun"
 
 # The bundled compiler must be able to read the headers it came with.
 LD_LIBRARY_PATH="$tools/lib" "$tools/bin/clang++" $(sed "s|@TOOLCHAIN@|$tools|" "$tools/flags.txt") -std=c++20 -O1 -DNDEBUG -fPIC -march=native \
@@ -103,4 +103,4 @@ if [ -z "$appimagetool" ]; then
     echo "AppDir ready: $app (no appimagetool: not packed)"
     exit 0
 fi
-ARCH=x86_64 "$appimagetool" --comp zstd "$app" "$out/SpookyCerberus-x86_64.AppImage"
+ARCH=x86_64 "$appimagetool" --comp zstd "$app" "$out/GayUnicorn-x86_64.AppImage"

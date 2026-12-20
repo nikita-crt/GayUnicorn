@@ -3,17 +3,17 @@
 Unicode true
 !include MUI2.nsh
 
-Name "Spooky Cerberus"
+Name "Gay Unicorn"
 OutFile "${OUT}"
 ; Fixed on purpose: uninstalling deletes the whole folder.
-InstallDir "$LOCALAPPDATA\Programs\SpookyCerberus"
+InstallDir "$LOCALAPPDATA\Programs\GayUnicorn"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-BrandingText "Spooky Cerberus ${VERSION}"
+BrandingText "Gay Unicorn ${VERSION}"
 
-!define MUI_ICON "${__FILEDIR__}\spookycerberus.ico"
-!define MUI_UNICON "${__FILEDIR__}\spookycerberus.ico"
-!define MUI_FINISHPAGE_RUN "$INSTDIR\SpookyCerberus.exe"
+!define MUI_ICON "${__FILEDIR__}\gayunicorn.ico"
+!define MUI_UNICON "${__FILEDIR__}\gayunicorn.ico"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\GayUnicorn.exe"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -22,12 +22,12 @@ BrandingText "Spooky Cerberus ${VERSION}"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Spanish"
 
-!define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\SpookyCerberus"
+!define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\GayUnicorn"
 
-LangString InUse ${LANG_ENGLISH} "Spooky Cerberus is still open. Close it (and the game), then press Retry."
-LangString InUse ${LANG_SPANISH} "Spooky Cerberus sigue abierto. Ciérralo (y el juego también) y pulsa Reintentar."
-LangString Blocked ${LANG_ENGLISH} "SpookyCerberus.exe is missing after installing: an antivirus most likely blocked or removed it.$\r$\n$\r$\nAdd this folder to your antivirus exclusions and install again:$\r$\n$INSTDIR"
-LangString Blocked ${LANG_SPANISH} "Falta SpookyCerberus.exe después de instalar: lo más probable es que un antivirus lo bloqueara o lo quitara.$\r$\n$\r$\nAgrega esta carpeta a las exclusiones del antivirus y vuelve a instalar:$\r$\n$INSTDIR"
+LangString InUse ${LANG_ENGLISH} "Gay Unicorn is still open. Close it (and the game), then press Retry."
+LangString InUse ${LANG_SPANISH} "Gay Unicorn sigue abierto. Ciérralo (y el juego también) y pulsa Reintentar."
+LangString Blocked ${LANG_ENGLISH} "GayUnicorn.exe is missing after installing: an antivirus most likely blocked or removed it.$\r$\n$\r$\nAdd this folder to your antivirus exclusions and install again:$\r$\n$INSTDIR"
+LangString Blocked ${LANG_SPANISH} "Falta GayUnicorn.exe después de instalar: lo más probable es que un antivirus lo bloqueara o lo quitara.$\r$\n$\r$\nAgrega esta carpeta a las exclusiones del antivirus y vuelve a instalar:$\r$\n$INSTDIR"
 
 ; An update starts the installer while the old launcher is closing, and the
 ; game may still be running: wait until both programs can be deleted.
@@ -52,30 +52,30 @@ LangString Blocked ${LANG_SPANISH} "Falta SpookyCerberus.exe después de instala
 !macroend
 
 Section
-    !insertmacro WaitFree launcher "$INSTDIR\SpookyCerberus.exe"
-    !insertmacro WaitFree game "$INSTDIR\engine\LegoHPNative.exe"
+    !insertmacro WaitFree launcher "$INSTDIR\GayUnicorn.exe"
+    !insertmacro WaitFree game "$INSTDIR\engine\PeggleNative.exe"
     RMDir /r "$INSTDIR"
     SetOutPath "$INSTDIR"
     File /r "${APP}\*"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
-    CreateShortcut "$SMPROGRAMS\Spooky Cerberus.lnk" "$INSTDIR\SpookyCerberus.exe"
-    CreateShortcut "$DESKTOP\Spooky Cerberus.lnk" "$INSTDIR\SpookyCerberus.exe"
-    WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "Spooky Cerberus"
+    CreateShortcut "$SMPROGRAMS\Gay Unicorn.lnk" "$INSTDIR\GayUnicorn.exe"
+    CreateShortcut "$DESKTOP\Gay Unicorn.lnk" "$INSTDIR\GayUnicorn.exe"
+    WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "Gay Unicorn"
     WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
-    WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\SpookyCerberus.exe"
+    WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\GayUnicorn.exe"
     WriteRegStr HKCU "${UNINSTALL}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
     ; Antiviruses may take a new, unsigned launcher away just after it is written.
     Sleep 2000
-    IfFileExists "$INSTDIR\SpookyCerberus.exe" installed
+    IfFileExists "$INSTDIR\GayUnicorn.exe" installed
     MessageBox MB_OK|MB_ICONSTOP "$(Blocked)" /SD IDOK
     Abort
     installed:
 SectionEnd
 
-; The player's game and saves stay, in %LOCALAPPDATA%\SpookyCerberus.
+; The player's game and saves stay, in %LOCALAPPDATA%\GayUnicorn.
 Section Uninstall
-    Delete "$SMPROGRAMS\Spooky Cerberus.lnk"
-    Delete "$DESKTOP\Spooky Cerberus.lnk"
-    RMDir /r "$LOCALAPPDATA\Programs\SpookyCerberus"
+    Delete "$SMPROGRAMS\Gay Unicorn.lnk"
+    Delete "$DESKTOP\Gay Unicorn.lnk"
+    RMDir /r "$LOCALAPPDATA\Programs\GayUnicorn"
     DeleteRegKey HKCU "${UNINSTALL}"
 SectionEnd

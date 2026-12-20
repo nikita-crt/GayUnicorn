@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Gay Unicorn
+Comment=LEGO Harry Potter: Years 1-4 (PSP), native on your computer
+Exec=GayUnicorn
+Icon=gayunicorn
+Categories=Game;
+Terminal=false

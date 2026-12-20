@@ -1,5 +1,8 @@
 # Changelog
 
+Gay Unicorn is forked from Spooky Cerberus: the entries marked (Spooky Cerberus), (Cyborg Kitty) and the older ones
+without a mark (Ocean Crab) are inherited.
+
 Spooky Cerberus is forked from Cyborg Kitty: from 0.3.0 (Cyborg Kitty) down, the entries are Cyborg Kitty's, and from
 0.80.2 down, Ocean Crab's.
 

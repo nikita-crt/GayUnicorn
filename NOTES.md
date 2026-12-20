@@ -1,6 +1,13 @@
-# Spooky Cerberus — bitácora
+# Gay Unicorn — bitácora
 
-Las entradas de LEGO Harry Potter van arriba; debajo sigue la bitácora heredada de Ocean Crab / Cyborg Kitty.
+Las entradas de Peggle van arriba; debajo sigue la bitácora heredada de Spooky Cerberus / Cyborg Kitty / Ocean Crab.
+
+## 2026-12-20 — repo creado
+
+- **EBOOT**: cifrado (`~PSP`, `BOOT.BIN` en ceros); PPSSPP 1.20.4 con `[General] DumpFileTypes = 3` lo vuelca como
+  `NPEG00038_EBOOT.BIN` (SHA-1 `1b108b31…`). PRX 0xFFA0 sin nombres de sección, módulo `simple`.
+- Fork de Spooky Cerberus: el perfil `legohp` pasa a `peggle` (binario `PeggleNative`); las direcciones de LEGO siguen
+  ahí hasta bootear.
 
 ## 2026-12-19 — primer día: de EBOOT cifrado a los menús
 
