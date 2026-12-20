@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="<img width="325" height="541" alt="image" src="https://github.com/user-attachments/assets/38250eee-c89c-45de-967e-ad870cc5ca34" />
+<img width="325" height="541" alt="image" src="https://github.com/user-attachments/assets/38250eee-c89c-45de-967e-ad870cc5ca34" />
 
 
 # Gay Unicorn
