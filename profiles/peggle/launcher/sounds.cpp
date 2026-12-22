@@ -34,22 +34,19 @@ std::string effect_name(std::string file) {
 std::vector<SoundEntry> find_sounds(GameArchive &archive, const std::vector<MusicTrack> &music) {
     std::vector<SoundEntry> out;
     for (const MusicTrack &track : music)
-        if (track.number >= 0) out.push_back({track.title, true, track.number, 0u, 0u, 44100u, 0.0, track.code});
+        if (!track.file.empty()) out.push_back({track.title, true, -1, track.file, 0u, 0u, 44100u, 0.0, track.code});
+    std::vector<SoundEntry> effects;
     for (const ArchiveEntry &file : archive.entries()) {
         if (!file.is("VAGp")) continue;
-        const std::vector<std::uint8_t> bytes = archive.read(file);
-        const std::string_view all(reinterpret_cast<const char *>(bytes.data()), bytes.size());
-        for (std::size_t at = all.find("VAGp"); at != std::string_view::npos; at = all.find("VAGp", at + 4u)) {
-            if (at + 0x30u > bytes.size()) break;
-            const std::uint8_t *head = bytes.data() + at;
-            const std::uint32_t size = be32(head + 0x0C), rate = std::clamp<std::uint32_t>(be32(head + 0x10), 4000u, 96000u);
-            if (at + 0x30u + size > bytes.size()) continue;
-            const std::string name(reinterpret_cast<const char *>(head + 0x20), strnlen(reinterpret_cast<const char *>(head + 0x20), 16));
-            out.push_back({effect_name(name.empty() ? "sound" : name), false, file.number, static_cast<std::uint32_t>(at),
-                           0x30u + size, rate, size / 16.0 * 28.0 / rate, {}});
-            at += 0x30u + size - 4u;
-        }
+        const std::vector<std::uint8_t> head = archive.read(file, 0u, std::min<std::uint32_t>(file.size, 0x30u));
+        if (head.size() < 0x30u) continue;
+        const std::uint32_t size = std::min<std::uint32_t>(be32(head.data() + 0x0C), file.size - 0x30u);
+        const std::uint32_t rate = std::clamp<std::uint32_t>(be32(head.data() + 0x10), 4000u, 96000u);
+        std::string name = file.name.substr(file.name.rfind('/') + 1u);
+        effects.push_back({effect_name(name), false, file.number, {}, 0u, file.size, rate, size / 16.0 * 28.0 / rate, file.name});
     }
+    std::sort(effects.begin(), effects.end(), [](const SoundEntry &a, const SoundEntry &b) { return a.name < b.name; });
+    out.insert(out.end(), effects.begin(), effects.end());
     return out;
 }
 

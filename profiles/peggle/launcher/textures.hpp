@@ -1,8 +1,7 @@
 #pragma once
 // The game's pictures, for the Textures gallery: every GIM texture (Sony's
-// format, docs/formats/rengoku2.md) in the archive, whether a file of its own or
-// packed inside the scenes ("MSCR"), the models ("OMG.") and the other files, and
-// the archive's PNGs. A picture found several times is listed once.
+// format) in Peggle's packages (archive.hpp). They keep the PC game's names
+// ("images/ball.jpg"), but every one is a GIM inside.
 
 #include "archive.hpp"
 #include "media.hpp"
@@ -16,10 +15,10 @@
 
 namespace gayunicorn {
 
-enum class TextureGroup { Screens, Scenes, Models, Other };
+enum class TextureGroup { Screens, Levels, Masters, Fonts, Languages, Other };
 
 struct TextureEntry {
-    std::string name;            // "Scene 2113 #5", or the name the file kept ("konami.tm2")
+    std::string name;            // "peggle/images/ball.jpg": the package and the path
     TextureGroup group{};
     int number{};                // the archive file it is in (the first, when in several)
     std::uint32_t offset{};      // where it starts in that file
@@ -27,10 +26,7 @@ struct TextureEntry {
     int width{};
     int height{};
     std::string format;          // "16 colours", "256 colours", "16-bit", "32-bit", "PNG"
-    int copies{1};               // how many times the archive holds it
-    // Packed (lz.hpp): offset and size are the packed block's; the picture is at `inner` in it, `inner_size` long.
-    bool packed{};
-    std::uint32_t inner{}, inner_size{};
+    int copies{1};               // how many times the packages hold it
 };
 
 class TextureLibrary {

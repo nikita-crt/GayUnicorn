@@ -1,5 +1,6 @@
 #include "archive.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <stdexcept>
 
@@ -8,50 +9,73 @@ namespace {
 
 namespace fs = std::filesystem;
 
-std::uint32_t little32(const std::uint8_t *p) {
-    return std::uint32_t{p[0]} | (std::uint32_t{p[1]} << 8u) | (std::uint32_t{p[2]} << 16u) | (std::uint32_t{p[3]} << 24u);
+std::uint32_t big32(const std::uint8_t *p) {
+    return (std::uint32_t{p[0]} << 24u) | (std::uint32_t{p[1]} << 16u) | (std::uint32_t{p[2]} << 8u) | std::uint32_t{p[3]};
 }
+
+// The packages in the order the launcher lists them: the game's own first.
+constexpr const char *kPackages[] = {"peggle", "data", "en", "fr", "de", "it", "es"};
 
 }  // namespace
 
-// DATA000.BIN:
-//   0x00  u32 where the entries start (0x60)   0x04  u32 parts (5)   0x08  u32 entries   0x0C  "MCD3"
-//   0x10  the parts' file names, 16 bytes each ("DATA001.BIN")
-//   then 16 bytes per entry: u16 flags (0x8000), u16 part, u32 size, u32 offset, u32 size again
+std::string lower_name(std::string_view text) {
+    std::string out(text);
+    for (char &c : out) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    return out;
+}
+
+// An XPR2 package (all numbers big-endian):
+//   0x00 "XPR2"   0x04 u32 header size   0x08, 0x0C  0   0x10 u32 files
+//   0x14 then 16 bytes per file: "USER", u32 offset, u32 size, u32 name offset
+// Offsets (of the data and of the names, which end with a zero) count from 0x10.
 GameArchive::GameArchive(const fs::path &usrdir) {
-    std::ifstream index(usrdir / "DATA000.BIN", std::ios::binary);
-    const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(index), std::istreambuf_iterator<char>()};
-    if (bytes.size() < 16u || std::memcmp(bytes.data() + 12, "MCD3", 4) != 0)
-        throw std::runtime_error("DATA000.BIN is missing or is not the game's archive index.");
-    const std::uint32_t first = little32(bytes.data()), part_count = little32(bytes.data() + 4),
-                        count = little32(bytes.data() + 8);
-    if (part_count > 16u || 16u + part_count * 16u > bytes.size() || first + std::uint64_t{count} * 16u > bytes.size())
-        throw std::runtime_error("The game's archive index is damaged.");
-    for (std::uint32_t i = 0u; i < part_count; ++i) {
-        const char *name = reinterpret_cast<const char *>(bytes.data() + 16u + i * 16u);
-        parts_.push_back(usrdir / std::string(name, strnlen(name, 16u)));
-        streams_.emplace_back(parts_.back(), std::ios::binary);
+    for (const char *package : kPackages) {
+        const fs::path file = usrdir / "data" / (std::string(package) + ".xpr");
+        std::ifstream stream(file, std::ios::binary);
+        std::uint8_t head[20];
+        if (!stream.read(reinterpret_cast<char *>(head), sizeof head) || std::memcmp(head, "XPR2", 4) != 0) continue;
+        const std::uint32_t header = big32(head + 4), count = big32(head + 16);
+        if (header > (64u << 20u) || count > 100000u || 20u + std::uint64_t{count} * 16u > header + 16u) continue;
+        std::vector<std::uint8_t> bytes(header + 16u);
+        stream.seekg(0);
+        if (!stream.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) continue;
+        const int part = static_cast<int>(parts_.size());
+        parts_.push_back(file);
+        names_.emplace_back(package);
+        for (std::uint32_t i = 0u; i < count; ++i) {
+            const std::uint8_t *at = bytes.data() + 20u + i * 16u;
+            ArchiveEntry entry;
+            entry.part = part;
+            entry.offset = 0x10u + std::uint64_t{big32(at + 4)};
+            entry.size = big32(at + 8);
+            const std::uint32_t name = 0x10u + big32(at + 12);
+            if (name >= bytes.size()) continue;
+            entry.name.assign(reinterpret_cast<const char *>(bytes.data() + name), strnlen(reinterpret_cast<const char *>(bytes.data() + name), bytes.size() - name));
+            std::replace(entry.name.begin(), entry.name.end(), '\\', '/');
+            entries_.push_back(std::move(entry));
+        }
+        streams_.push_back(std::move(stream));
     }
-    entries_.reserve(count);
-    for (std::uint32_t i = 0u; i < count; ++i) {
-        const std::uint8_t *at = bytes.data() + first + i * 16u;
-        ArchiveEntry entry;
+    if (entries_.empty()) throw std::runtime_error("USRDIR/data/peggle.xpr is missing or is not the game's archive.");
+    for (std::size_t i = 0u; i < entries_.size(); ++i) {
+        ArchiveEntry &entry = entries_[i];
         entry.number = static_cast<int>(i);
-        entry.part = at[2] | (at[3] << 8u);
-        entry.size = little32(at + 4);
-        entry.offset = little32(at + 8);
-        if (entry.part >= static_cast<int>(part_count)) continue;
         std::ifstream &stream = streams_[entry.part];
         stream.clear();
         stream.seekg(static_cast<std::streamoff>(entry.offset));
         stream.read(entry.magic.data(), 4);
-        entries_.push_back(entry);
     }
 }
 
 const ArchiveEntry *GameArchive::find(int number) const {
+    return number >= 0 && number < static_cast<int>(entries_.size()) ? &entries_[static_cast<std::size_t>(number)] : nullptr;
+}
+
+const ArchiveEntry *GameArchive::find(std::string_view part, std::string_view name) const {
+    std::string wanted = lower_name(name);
+    std::replace(wanted.begin(), wanted.end(), '\\', '/');
     for (const ArchiveEntry &entry : entries_)
-        if (entry.number == number) return &entry;
+        if (names_[entry.part] == part && lower_name(entry.name) == wanted) return &entry;
     return nullptr;
 }
 

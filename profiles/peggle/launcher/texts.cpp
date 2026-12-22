@@ -1,6 +1,8 @@
 #include "texts.hpp"
 
-#include <cstring>
+#include <map>
+#include <set>
+#include <string_view>
 
 namespace gayunicorn {
 
@@ -8,129 +10,232 @@ const char *const kLanguageNames[kLanguages] = {"English", "French", "German", "
 
 namespace {
 
-std::uint32_t u32(const std::uint8_t *p) { return p[0] | (p[1] << 8u) | (p[2] << 16u) | (std::uint32_t{p[3]} << 24u); }
+constexpr const char *kPackages[kLanguages] = {"en", "fr", "de", "it", "es"};
 
 void put_utf8(std::string &out, std::uint32_t c) {
-    if (c < 0x80u) out += static_cast<char>(c);
-    else if (c < 0x800u) out += static_cast<char>(0xC0u | (c >> 6u)), out += static_cast<char>(0x80u | (c & 63u));
-    else out += static_cast<char>(0xE0u | (c >> 12u)), out += static_cast<char>(0x80u | ((c >> 6u) & 63u)), out += static_cast<char>(0x80u | (c & 63u));
-}
-
-// The game font's own characters, as what they show.
-std::uint32_t shown_as(std::uint32_t c) {
-    switch (c) {
-    case 0x015A: case 0x011A: return 0xE001;  // circle
-    case 0x013E: return 0xE002;               // cross
-    case 0x0161: return 0xE003;               // triangle
-    case 0x015F: return 0xE004;               // square
-    case 0x0167: return 0x203A;               // the arrow between buttons (shown as ›)
-    case 0x016A: return 0x2026;               // the "more below" mark
-    case 0x0123: return 0x2026;               // …
-    case 0x0105: case 0x0100: return 0x2022;  // bullets
-    case 0x027A: return 0x2122;               // ™
-    case 0x027B: return 0x00AB;               // «
-    case 0x027C: return 0x00BB;               // »
-    case 0x0084: return 0x201E;               // „
-    case 0x009C: return 0x0153;               // œ
-    default: return c;
+    if (c < 0x80u) {
+        out += static_cast<char>(c);
+    } else if (c < 0x800u) {
+        out += static_cast<char>(0xC0u | (c >> 6u));
+        out += static_cast<char>(0x80u | (c & 63u));
+    } else if (c < 0x10000u) {
+        out += static_cast<char>(0xE0u | (c >> 12u));
+        out += static_cast<char>(0x80u | ((c >> 6u) & 63u));
+        out += static_cast<char>(0x80u | (c & 63u));
+    } else {
+        out += static_cast<char>(0xF0u | (c >> 18u));
+        out += static_cast<char>(0x80u | ((c >> 12u) & 63u));
+        out += static_cast<char>(0x80u | ((c >> 6u) & 63u));
+        out += static_cast<char>(0x80u | (c & 63u));
     }
 }
 
-std::string decode(const std::uint8_t *p, std::size_t length) {
+// &amp; &lt; &gt; &quot; &apos; &#233; &#xE9;
+std::string xml_text(std::string_view in) {
     std::string out;
-    for (std::size_t i = 0; i < length; ++i) {
-        const std::uint32_t c = p[2 * i] | (p[2 * i + 1] << 8u);
-        if (c == 0u) break;
-        if (c == '\r') continue;
-        put_utf8(out, shown_as(c));
+    for (std::size_t i = 0; i < in.size(); ++i) {
+        if (in[i] != '&') {
+            out += in[i];
+            continue;
+        }
+        const std::size_t end = in.find(';', i);
+        if (end == std::string_view::npos || end - i > 10u) {
+            out += in[i];
+            continue;
+        }
+        const std::string_view name = in.substr(i + 1u, end - i - 1u);
+        if (name == "amp") out += '&';
+        else if (name == "lt") out += '<';
+        else if (name == "gt") out += '>';
+        else if (name == "quot") out += '"';
+        else if (name == "apos") out += '\'';
+        else if (!name.empty() && name[0] == '#')
+            put_utf8(out, static_cast<std::uint32_t>(std::stoul(std::string(name.substr(name[1] == 'x' ? 2u : 1u)), nullptr, name[1] == 'x' ? 16 : 10)));
+        else out += std::string(in.substr(i, end - i + 1u));
+        i = end;
     }
     return out;
 }
 
-// Every string of a record, in order. Empty when it is not one.
-bool record_strings(const std::uint8_t *r, std::size_t size, std::vector<std::string> &out, int &groups_out) {
-    if (size < 12u) return true;
-    const std::uint32_t groups = u32(r + 4);
-    if (groups > 64u || 8u + 4u * groups > size) return false;
-    groups_out = static_cast<int>(groups);
-    for (std::uint32_t g = 0; g < groups; ++g) {
-        const std::uint32_t at = u32(r + 8 + 4 * g);
-        if (at + 8u > size) return false;
-        const std::uint32_t kind = u32(r + at), count = u32(r + at + 4);
-        if (kind != 2u) continue;
-        if (count > 1000u || at + 8u + 4u * count > size) return false;
-        for (std::uint32_t k = 0; k < count; ++k) {
-            const std::uint32_t s = at + u32(r + at + 8 + 4 * k);
-            if (s + 2u > size) return false;
-            const std::size_t length = std::min<std::size_t>(r[s] | (r[s + 1] << 8u), (size - s - 2u) / 2u);
-            out.push_back(decode(r + s + 2, length));
-        }
+// Without its comments (one sits inside the licence's text).
+std::string without_comments(std::string_view in) {
+    std::string out;
+    for (std::size_t i = 0;;) {
+        const std::size_t open = in.find("<!--", i);
+        if (open == std::string_view::npos) return out + std::string(in.substr(i));
+        out += in.substr(i, open - i);
+        const std::size_t close = in.find("-->", open);
+        if (close == std::string_view::npos) return out;
+        i = close + 3u;
     }
-    return true;
+}
+
+std::string trimmed(std::string text) {
+    const std::size_t a = text.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return {};
+    return text.substr(a, text.find_last_not_of(" \t\r\n") - a + 1u);
+}
+
+// As the game shows it: "\n" breaks the line, the colours go, the buttons are drawn.
+std::string shown(std::string_view key) {
+    static const std::pair<const char *, std::uint32_t> kButtons[] = {
+        {"{Circle}", 0xE001}, {"{Cross}", 0xE002}, {"{Triangle}", 0xE003}, {"{Square}", 0xE004}};
+    std::string out;
+    for (std::size_t i = 0; i < key.size(); ++i) {
+        if (key[i] == '\\' && i + 1u < key.size() && key[i + 1u] == 'n') {
+            out += '\n';
+            ++i;
+            continue;
+        }
+        if (key[i] == '^') {  // ^RRGGBB^ or ^oldclr^
+            const std::size_t end = key.find('^', i + 1u);
+            if (end != std::string_view::npos && end - i <= 8u) {
+                i = end;
+                continue;
+            }
+        }
+        bool button = false;
+        for (const auto &[name, code] : kButtons)
+            if (key.substr(i).rfind(name, 0) == 0) {
+                put_utf8(out, code);
+                i += std::string_view(name).size() - 1u;
+                button = true;
+                break;
+            }
+        if (!button) out += key[i];
+    }
+    return out;
+}
+
+struct Strings {
+    std::map<std::string, std::string> by_key;  // English text -> this language's, as stored
+    std::vector<std::pair<std::string, std::string>> order;  // key, section (English only)
+    std::vector<UnusedString> unused;
+};
+
+Strings read_strings(GameArchive &archive, const char *package) {
+    Strings strings;
+    const ArchiveEntry *entry = archive.find(package, "strings.xml");
+    if (entry == nullptr) return strings;
+    const std::vector<std::uint8_t> bytes = archive.read(*entry);
+    const std::string_view all(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+    std::string section;
+    std::size_t at = 0;
+    while (true) {
+        const std::size_t comment = all.find("<!--", at), string = all.find("<String", at);
+        if (string == std::string_view::npos && comment == std::string_view::npos) break;
+        if (comment < string) {
+            const std::size_t close = all.find("-->", comment);
+            if (close == std::string_view::npos) break;
+            const std::string_view inside = all.substr(comment + 4u, close - comment - 4u);
+            if (const std::size_t turned_off = inside.find("<String"); turned_off != std::string_view::npos) {
+                const std::size_t open_end = inside.find('>', turned_off), end = inside.find("</String>", turned_off);
+                if (open_end != std::string_view::npos && end != std::string_view::npos && open_end < end)
+                    strings.unused.push_back({trimmed(std::string(inside.substr(end + 9u))).empty() ? section : trimmed(std::string(inside.substr(end + 9u))),
+                                              shown(xml_text(trimmed(std::string(inside.substr(open_end + 1u, end - open_end - 1u)))))});
+            } else if (all.substr(at, comment - at).find('\n') != std::string_view::npos || at == 0u) {
+                section = trimmed(std::string(inside));  // a comment on a line of its own names what follows
+            }
+            at = close + 3u;
+            continue;
+        }
+        const std::size_t key_at = all.find("_locID=\"", string), open_end = all.find('>', string);
+        const std::size_t end = all.find("</String>", string);
+        if (key_at == std::string_view::npos || open_end == std::string_view::npos || end == std::string_view::npos) break;
+        const std::size_t key_end = all.find('"', key_at + 8u);
+        const std::string key = xml_text(all.substr(key_at + 8u, key_end - key_at - 8u));
+        const std::string text = xml_text(trimmed(without_comments(all.substr(open_end + 1u, end - open_end - 1u))));
+        if (!strings.by_key.contains(key)) strings.order.emplace_back(key, section);
+        strings.by_key[key] = text;
+        at = end + 9u;
+    }
+    return strings;
+}
+
+// The quoted texts of a .cfg file's lines that start with one of `fields`
+// ("Desc:"), as stored (the game looks them up as they are). `bare`: also an
+// unquoted last value (stages.cfg's "Level: Level1, Peggleland").
+std::vector<std::string> cfg_texts(GameArchive &archive, const char *name, const std::set<std::string> &fields, bool bare) {
+    std::vector<std::string> out;
+    const ArchiveEntry *entry = archive.find("peggle", name);
+    if (entry == nullptr) return out;
+    const std::vector<std::uint8_t> bytes = archive.read(*entry);
+    const std::string all(bytes.begin(), bytes.end());
+    std::size_t at = 0;
+    while (at < all.size()) {
+        std::size_t end = all.find('\n', at);
+        if (end == std::string::npos) end = all.size();
+        const std::string line = trimmed(all.substr(at, end - at));
+        at = end + 1u;
+        const std::size_t space = line.find_first_of(" \t:");
+        const std::string field = line.substr(0, line.find(':') != std::string::npos ? line.find(':') + 1u : space);
+        if (!fields.contains(field) && !fields.contains(line.substr(0, space))) continue;
+        bool quoted = false;
+        for (std::size_t q = line.find('"'); q != std::string::npos; q = line.find('"', q + 1u)) {
+            std::size_t close = q + 1u;
+            while (close < line.size() && !(line[close] == '"' && line[close - 1u] != '\\')) ++close;
+            if (close >= line.size()) break;
+            out.push_back(line.substr(q + 1u, close - q - 1u));
+            quoted = true;
+            q = close;
+        }
+        if (!quoted && bare)
+            if (const std::size_t comma = line.rfind(','); comma != std::string::npos) out.push_back(trimmed(line.substr(comma + 1u)));
+    }
+    return out;
 }
 
 }  // namespace
 
 std::vector<TextBook> read_texts(GameArchive &archive) {
-    struct Known {
-        int number;
-        const char *title, *about;
-    };
-    static const Known kBooks[] = {
-        {0, "Language choice", "The first screen: the game asks which language to use."},
-        {10, "System messages", "Loading, saving, the memory stick and the DLC download."},
-        {18, "Tutorial and hints", "The tutorial's instructions and the hints on each floor."},
-        {23, "Dialogue", "What the androids and the bosses say: the story, in their words."},
-        {29, "Robot parts", "Every part an android can wear, and what each is called."},
-        {30, "Weapons and terms", "The weapons, the parts' slots and the game's other names."},
-        {31, "The in-game manual", "The help pages: status, weapons, terminals, menus, controls."},
-        {67, "Network", "Ad hoc play: the WLAN switch, matches and connections."},
-        {1090, "Story scripts", "The scenes' scripts: who speaks, the music (#bgm), the floors (#start)."},
+    std::array<Strings, kLanguages> languages;
+    for (int l = 0; l < kLanguages; ++l) languages[l] = read_strings(archive, kPackages[l]);
+    std::set<std::string> used;
+    const auto line_of = [&](const std::string &key, int record) {
+        TextLine line{record, key, {}};
+        for (int l = 0; l < kLanguages; ++l) {
+            const auto found = languages[l].by_key.find(key);
+            line.text[l] = shown(found != languages[l].by_key.end() ? found->second : (l == 0 ? key : std::string()));
+        }
+        return line;
     };
     std::vector<TextBook> books;
-    for (const Known &known : kBooks) {
-        const ArchiveEntry *file = archive.find(known.number);
-        if (file == nullptr) continue;
-        const std::vector<std::uint8_t> d = archive.read(*file);
-        if (d.size() < 16u || u32(d.data()) != 0u) continue;
-        const std::uint32_t count = u32(d.data() + 4);
-        if (count == 0u || 8u + 4u * count > d.size()) continue;
-        TextBook book{known.title, known.about, known.number, {}};
-        for (std::uint32_t k = 0; k < count; ++k) {
-            const std::uint32_t from = u32(d.data() + 8 + 4 * k);
-            const std::uint32_t to = k + 1u < count ? u32(d.data() + 12 + 4 * k) : static_cast<std::uint32_t>(d.size());
-            if (from >= to || to > d.size()) continue;
-            std::vector<std::string> strings;
-            int groups = 0;
-            if (!record_strings(d.data() + from, to - from, strings, groups)) continue;
-            TextLine line;
-            line.record = static_cast<int>(k);
-            if (groups == kLanguages && strings.size() >= kLanguages) {  // a group per language: its first string
-                std::size_t at = 0;
-                const std::size_t each = strings.size() / kLanguages;
-                for (int l = 0; l < kLanguages; ++l, at += each) line.text[l] = strings[at];
-            } else if (strings.size() == 2u * kLanguages || strings.size() == 2u * kLanguages - 1u) {  // the last may lack its second
-                for (int l = 0; l < kLanguages; ++l) line.text[l] = strings[2 * l];
-            } else if (strings.size() == kLanguages) {
-                for (int l = 0; l < kLanguages; ++l) line.text[l] = strings[l];
-            } else if (!strings.empty()) {
-                line.text[0] = strings[0];
-            }
-            bool any = false;
-            for (const std::string &t : line.text) any |= !t.empty();
-            if (any) book.lines.push_back(std::move(line));
-        }
-        if (!book.lines.empty()) books.push_back(std::move(book));
-    }
+    const auto book = [&](const char *title, const char *about, const std::string &file, const std::vector<std::string> &keys) {
+        TextBook b{title, about, file, {}};
+        for (const std::string &key : keys)
+            if (!key.empty() && used.insert(key).second) b.lines.push_back(line_of(key, static_cast<int>(b.lines.size()) + 1));
+        if (!b.lines.empty()) books.push_back(std::move(b));
+    };
+    book("Boards and lessons", "The stages: each board's name, and what the masters say before and between them.",
+         "peggle/levels/stages.cfg", cfg_texts(archive, "levels/stages.cfg", {"Level:", "Dialog:", "StageDialog:"}, true));
+    book("The masters", "Each Peggle master's magic power, and the tips they give.", "peggle/characters/characters.cfg",
+         cfg_texts(archive, "characters/characters.cfg", {"Desc:", "Tip:", "Name:"}, false));
+    book("Trophies", "The trophy pages and what each trophy asks for.", "peggle/levels/trophy.cfg",
+         cfg_texts(archive, "levels/trophy.cfg", {"Page", "Trophy", "Desc:", "SmallDesc:"}, false));
+    std::vector<std::string> rest;
+    for (const auto &[key, section] : languages[0].order) rest.push_back(key);
+    book("Menus and messages", "Everything else in strings.xml: the menus, the help, the scores, the duels, the "
+         "loading screens' phrases and the credits.", "en/strings.xml (and fr, de, it, es)", rest);
     return books;
 }
 
+std::vector<UnusedString> read_unused_strings(GameArchive &archive) { return read_strings(archive, "en").unused; }
+
 std::string plain_text(const std::string &text) {
-    static const std::pair<const char *, const char *> kButtons[] = {
-        {"\xEE\x80\x81", "(Circle)"}, {"\xEE\x80\x82", "(Cross)"}, {"\xEE\x80\x83", "(Triangle)"}, {"\xEE\x80\x84", "(Square)"}};
-    std::string out = text;
-    for (const auto &[code, words] : kButtons)
-        for (std::size_t at = out.find(code); at != std::string::npos; at = out.find(code, at)) out.replace(at, 3, words);
+    static const char *const kNames[] = {"(Circle)", "(Cross)", "(Triangle)", "(Square)"};
+    std::string out;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        if (c == 0xEEu && i + 2u < text.size() && static_cast<unsigned char>(text[i + 1u]) == 0x80u) {
+            const int which = static_cast<unsigned char>(text[i + 2u]) - 0x81;
+            if (which >= 0 && which < 4) {
+                out += kNames[which];
+                i += 2u;
+                continue;
+            }
+        }
+        out += text[i];
+    }
     return out;
 }
 

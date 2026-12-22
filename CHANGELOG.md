@@ -6,6 +6,26 @@ without a mark (Ocean Crab) are inherited.
 Spooky Cerberus is forked from Cyborg Kitty: from 0.3.0 (Cyborg Kitty) down, the entries are Cyborg Kitty's, and from
 0.80.2 down, Ocean Crab's.
 
+## 1.0.0 (Gay Unicorn)
+
+First release of **Gay Unicorn** — Peggle (PSP, `NPEG00038`), statically recompiled to run natively on PC.
+
+### Game
+- Boots through the logos, title screen, profile creation (in-game keyboard), Adventure menu, and Stage One with Vulkan rendering and memory stick saves.
+- Full streaming music support (`sceAtrac3plus`): implements `sceAtracSetDataAndGetID`, `sceAtracGetStreamDataInfo`, `sceAtracAddStreamData`, and `sceAtracGetRemainFrame` over Peggle's 128 KB circular buffer with a host-side copy for seamless looping.
+- Sound effects play through `sceSasCore` at 44.1 kHz.
+
+### Launcher & Museum
+- **Setup & build**: pick your ISO and decrypted EBOOT (`NPEG00038.BIN`), compile locally on your machine, and launch the game — no game files included.
+- **Hand-drawn logo & icons** by the author, with a Peggle-themed interface and background music.
+- **Boards** viewer: browse all 68 boards from `peggle.xpr` with search, stage filtering, peg color counts, layer toggles, cached game thumbnails, 1×–4× scale, and PNG export.
+- **Sounds**: play and save all 65 music tracks (`.at3`) and 81 sound effects (`.wav`).
+- **Text**: browse and search 1,296 lines across 5 languages (`en`, `fr`, `de`, `it`, `es`).
+- **Textures**: browse and export 911 decoded GIM textures with clean filename labels.
+- **Unused**: lists the 13 boards outside `stages.cfg` (with direct **Open in Boards** links), commented-out lines from `en/strings.xml`, and the program's internal text.
+- **History** & **Your collection**: Peggle's development story and your own scans/photos.
+- Packaged as `GayUnicorn-x86_64.AppImage` (Linux) and `GayUnicorn-Setup.exe` (Windows), with nothing from the game inside.
+
 ## 0.2.0 (Spooky Cerberus)
 
 **Reaches gameplay**: New Game plays the opening cutscene and the first level, Privet Drive, can be played.
