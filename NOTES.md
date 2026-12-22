@@ -2,6 +2,16 @@
 
 Las entradas de Peggle van arriba; debajo sigue la bitácora heredada de Spooky Cerberus / Cyborg Kitty / Ocean Crab.
 
+## 2026-12-21 — música (`sceAtrac3plus` en streaming)
+
+- **Causa**: los efectos (`sceSasCore`) ya disparaban voces por SDL a 44.1 kHz (`keyon voice=0..31`), pero la música estaba muda. Peggle usa la API en streaming (`sceAtracSetDataAndGetID`, `sceAtracGetStreamDataInfo`, `sceAtracAddStreamData`, `sceAtracGetRemainFrame`) con un búfer circular de 128 KB; esas 4 funciones seguían como stubs que devolvían 0 (`rengoku_atrac.cpp` solo implementaba `GetAtracID` / `SetData`, que usaba Rengoku II).
+- **Arreglo** (`profiles/peggle/host/rengoku_atrac.cpp`):
+  - Implementados `0x7A20E7AF` (`SetDataAndGetID`), `0x5D268707` (`GetStreamDataInfo`), `0x7DB31251` (`AddStreamData`) y `0x9AE849A7` (`GetRemainFrame`), manteniendo una copia en el host (`song.stream`) para no perder el inicio de la canción al dar la vuelta al búfer o al repetir el bucle.
+  - `parse_song(..., allow_partial=true)` conserva el `data_size` completo del encabezado RIFF aunque solo haya llegado el primer bloque de 128 KB.
+  - `DecodeData` devuelve `remain_frames(*song)` para que el juego rellene en segundo plano hasta llegar al final.
+  - Logs `PSPRECOMP_AUDIO_DIAG` para picos decodificados y rellenos (`refill`).
+- **Verificado en headless** (`PeggleNative`, `PSPRECOMP_AUDIO_DIAG=1`): `morning.at3` (131072 → 261372/276868, picos 56/348/1983), `opening.at3` (128880/128880), `beats_49.at3` (pico 24437, 131072 → 260696/297024) y `beats_31.at3` (pico 29199, dio dos vueltas completas al búfer circular hasta `355056/355056`). Falta que el usuario lo escuche con bocinas/audífonos para confirmar calidad y volumen.
+
 ## 2026-12-21 — launcher terminado (`launcher-wip`)
 
 - `profiles/peggle/launcher/CMakeLists.txt`: quitados `lz.cpp`, `gmo.cpp`, `fib.cpp`, `fnmdl.cpp`, `models.cpp` (LEGO/Rengoku); añadido `boards.cpp`. Se conserva `fmv.cpp` porque `media.cpp` lo incluye.
