@@ -3,8 +3,10 @@ name: Windows
 # Builds the launcher for Windows. On a version tag it is also attached to that
 # release. Nothing from the game is here: players compile their own copy.
 
-# By hand only until the launcher is adapted to Peggle (it is still Spooky Cerberus's).
 on:
+  push:
+    branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:

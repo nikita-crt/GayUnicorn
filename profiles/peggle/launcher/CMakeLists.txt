@@ -17,7 +17,7 @@ else()
     set(LAUNCHER_PLATFORM platform_linux.cpp)
 endif()
 # The launcher's own version (the engine keeps Ocean Crab's OCEANCRAB_VERSION).
-set(GAYUNICORN_VERSION "0.2.0")  # shown by the launcher and compared with releases
+set(GAYUNICORN_VERSION "1.0.0")  # shown by the launcher and compared with releases
 # Where "Check for updates" looks: a GitHub repository (owner/name), or "off".
 set(GAYUNICORN_UPDATE_REPO "santiagoarce-rgb/GayUnicorn" CACHE STRING "GitHub repository the launcher updates from (off: no updates)")
 add_executable(GayUnicorn main.cpp setup.cpp iso_image.cpp update.cpp media.cpp fmv.cpp history.cpp archive.cpp boards.cpp catalog.cpp collection.cpp sounds.cpp program_text.cpp texts.cpp textures.cpp ${LAUNCHER_PLATFORM})
