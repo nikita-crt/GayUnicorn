@@ -1,14 +1,13 @@
 // GayUnicorn: the launcher's window, and the same steps from a terminal:
 //   GayUnicorn [--disc <iso>] [--eboot <decrypted EBOOT>] [--build] [--play]
-// Adapted from Ocean Crab's launcher: the same steps, without its SpongeBob viewers.
+// Adapted from Ocean Crab's launcher for Peggle (PSP, NPEG00038).
 
 #include "archive.hpp"
+#include "boards.hpp"
 #include "catalog.hpp"
 #include "collection.hpp"
-#include "fib.hpp"
 #include "media.hpp"
 #include "history.hpp"
-#include "models.hpp"
 #include "platform.hpp"
 #include "setup.hpp"
 #include "program_text.hpp"
@@ -96,33 +95,57 @@ bool write_bytes(const fs::path &file, const std::uint8_t *data, std::size_t siz
     return static_cast<bool>(out);
 }
 
-// --extract: the game's pictures as PNG, its music (.at3, ATRAC3plus in WAV) and its movies (.pmf, PSMF) as they are.
-std::vector<MusicTrack> loose_music(const fs::path &folder);
-
+// --extract: the game's boards and textures as PNG, its music (.at3) as it is, and its sound effects as WAV.
 void extract_everything(const Locations &where, const fs::path &out, Progress &progress) {
     const fs::path usrdir = where.game() / "PSP_GAME" / "USRDIR";
     std::size_t tracks = 0u;
-    for (const MusicTrack &track : loose_music(usrdir / "music")) {
+    for (const MusicTrack &track : find_music(usrdir / "music")) {
         std::error_code ignored;
         fs::create_directories(out / "music", ignored);
         if (fs::copy_file(track.file, out / "music" / (file_stem(track.title) + ".at3"), fs::copy_options::overwrite_existing, ignored)) ++tracks;
     }
-    // The models, for Blender.
-    FibArchive archive(usrdir);
-    progress.say("Looking for models...");
-    ModelLibrary models(archive);
-    while (!models.ready()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    std::size_t exported = 0u, listed = 0u;
-    for (const ModelEntry &entry : models.entries()) {
-        ++listed;
+    GameArchive archive(usrdir);
+
+    progress.say("Drawing boards...");
+    const std::vector<BoardInfo> boards = list_boards(archive);
+    std::size_t saved_boards = 0u;
+    for (const BoardInfo &info : boards) {
         std::string error;
-        const std::optional<Model> model = models.load(entry, error);
-        if (!model) continue;
-        const fs::path file = out / "models" / file_stem(group_name(entry.group)) / (file_stem(entry.name) + ".glb");
-        exported += export_glb(*model, 0u, file).empty() ? 1u : 0u;
-        progress.say("Models: " + std::to_string(exported) + " of " + std::to_string(listed));
+        if (const std::optional<Board> board = read_board(archive, info.file, error)) {
+            const Image image = draw_board(archive, info.file, *board, BoardLook{});
+            const std::vector<std::uint8_t> png = encode_png(image);
+            if (!png.empty() && write_bytes(out / "boards" / (file_stem(info.file) + ".png"), png.data(), png.size())) ++saved_boards;
+        }
+        progress.say("Boards: " + std::to_string(saved_boards) + " of " + std::to_string(boards.size()));
     }
-    progress.say("Saved " + std::to_string(exported) + " models and " + std::to_string(tracks) + " pieces of music in " + out.string());
+
+    progress.say("Looking for textures...");
+    TextureLibrary textures(archive);
+    while (!textures.ready()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    std::size_t saved_textures = 0u;
+    for (const TextureEntry &entry : textures.entries()) {
+        if (const std::optional<Image> picture = textures.decode(entry)) {
+            const std::vector<std::uint8_t> png = encode_png(*picture);
+            if (!png.empty() && write_bytes(out / "textures" / (file_stem(entry.name) + ".png"), png.data(), png.size())) ++saved_textures;
+        }
+        progress.say("Textures: " + std::to_string(saved_textures) + " of " + std::to_string(textures.entries().size()));
+    }
+
+    progress.say("Saving sound effects...");
+    std::size_t saved_effects = 0u;
+    for (const SoundEntry &entry : find_sounds(archive, {})) {
+        if (entry.music) continue;
+        const ArchiveEntry *file = archive.find(entry.number);
+        if (file == nullptr) continue;
+        const std::vector<std::uint8_t> bytes = archive.read(*file, entry.offset, entry.size);
+        if (const std::optional<Sound> sound = decode_vag(bytes.data(), bytes.size())) {
+            const std::vector<std::uint8_t> wave = wave_file(*sound);
+            if (write_bytes(out / "sounds" / (file_stem(entry.name) + ".wav"), wave.data(), wave.size())) ++saved_effects;
+        }
+    }
+    progress.say("Saved " + std::to_string(saved_boards) + " boards, " + std::to_string(saved_textures) +
+                 " textures, " + std::to_string(saved_effects) + " effects and " + std::to_string(tracks) +
+                 " pieces of music in " + out.string());
 }
 
 int terminal(const Locations &where, int argc, char **argv) {
@@ -263,126 +286,49 @@ void style(float scale, const fs::path &font, const std::u32string &extra) {
     s.WindowPadding = {40, 32};
     s.FramePadding = {18, 10};
     s.ItemSpacing = {12, 12};
-    s.FrameRounding = 5;  // a brick's corners: only a little round
-    s.GrabRounding = 4;
-    s.ScrollbarRounding = 4;
+    s.FrameRounding = 8;
+    s.GrabRounding = 6;
+    s.ScrollbarRounding = 6;
     s.ScaleAllSizes(scale);
-    // Toy-brick colours on Hogwarts' night: red buttons, yellow ticks and highlights, blue
-    // frames and lists. (The plain colours of toy bricks; no brand's logo or lettering.)
-    const ImVec4 red{0.79f, 0.10f, 0.04f, 1.f}, yellow{1.f, 0.80f, 0.f, 1.f}, blue{0.f, 0.33f, 0.75f, 1.f};
-    s.Colors[ImGuiCol_WindowBg] = {0.04f, 0.06f, 0.13f, 1.f};
-    s.Colors[ImGuiCol_ChildBg] = {0.03f, 0.05f, 0.11f, 0.6f};
-    s.Colors[ImGuiCol_PopupBg] = {0.04f, 0.06f, 0.13f, 0.97f};
-    s.Colors[ImGuiCol_Border] = {0.f, 0.33f, 0.75f, 0.45f};
-    s.Colors[ImGuiCol_FrameBg] = {0.05f, 0.16f, 0.36f, 1.f};
-    s.Colors[ImGuiCol_FrameBgHovered] = {0.06f, 0.24f, 0.50f, 1.f};
-    s.Colors[ImGuiCol_FrameBgActive] = {0.07f, 0.30f, 0.62f, 1.f};
-    s.Colors[ImGuiCol_PlotHistogram] = yellow;
-    s.Colors[ImGuiCol_Button] = red;
-    s.Colors[ImGuiCol_ButtonHovered] = {0.92f, 0.20f, 0.12f, 1.f};
-    s.Colors[ImGuiCol_ButtonActive] = {0.58f, 0.06f, 0.02f, 1.f};
-    s.Colors[ImGuiCol_Header] = {0.f, 0.33f, 0.75f, 0.55f};
-    s.Colors[ImGuiCol_HeaderHovered] = {0.f, 0.40f, 0.85f, 0.8f};
-    s.Colors[ImGuiCol_HeaderActive] = blue;
-    s.Colors[ImGuiCol_Tab] = {0.03f, 0.20f, 0.46f, 1.f};
-    s.Colors[ImGuiCol_TabHovered] = {0.f, 0.40f, 0.85f, 1.f};
-    s.Colors[ImGuiCol_TabSelected] = blue;
-    s.Colors[ImGuiCol_TabSelectedOverline] = yellow;
-    s.Colors[ImGuiCol_SliderGrab] = yellow;
-    s.Colors[ImGuiCol_SliderGrabActive] = {1.f, 0.90f, 0.40f, 1.f};
-    s.Colors[ImGuiCol_CheckMark] = yellow;
-    s.Colors[ImGuiCol_TitleBg] = {0.03f, 0.14f, 0.32f, 1.f};
-    s.Colors[ImGuiCol_TitleBgActive] = {0.f, 0.24f, 0.55f, 1.f};
-    s.Colors[ImGuiCol_ScrollbarGrab] = {0.f, 0.33f, 0.75f, 0.8f};
-    s.Colors[ImGuiCol_ScrollbarGrabHovered] = blue;
-    s.Colors[ImGuiCol_Separator] = {0.f, 0.33f, 0.75f, 0.5f};
-    s.Colors[ImGuiCol_TextSelectedBg] = {1.f, 0.80f, 0.f, 0.35f};
-    s.Colors[ImGuiCol_NavCursor] = yellow;
-    s.Colors[ImGuiCol_TextDisabled] = {0.66f, 0.72f, 0.84f, 1.f};
+    // Peggle colours on a deep midnight sky: orange buttons, sky-blue frames, warm gold highlights.
+    const ImVec4 orange{0.93f, 0.43f, 0.10f, 1.f}, gold{1.f, 0.84f, 0.25f, 1.f}, sky{0.18f, 0.46f, 0.85f, 1.f};
+    s.Colors[ImGuiCol_WindowBg] = {0.06f, 0.05f, 0.13f, 1.f};
+    s.Colors[ImGuiCol_ChildBg] = {0.05f, 0.05f, 0.11f, 0.65f};
+    s.Colors[ImGuiCol_PopupBg] = {0.06f, 0.05f, 0.13f, 0.97f};
+    s.Colors[ImGuiCol_Border] = {0.35f, 0.48f, 0.85f, 0.42f};
+    s.Colors[ImGuiCol_FrameBg] = {0.10f, 0.15f, 0.34f, 1.f};
+    s.Colors[ImGuiCol_FrameBgHovered] = {0.15f, 0.22f, 0.46f, 1.f};
+    s.Colors[ImGuiCol_FrameBgActive] = {0.19f, 0.29f, 0.58f, 1.f};
+    s.Colors[ImGuiCol_PlotHistogram] = gold;
+    s.Colors[ImGuiCol_Button] = orange;
+    s.Colors[ImGuiCol_ButtonHovered] = {1.f, 0.55f, 0.20f, 1.f};
+    s.Colors[ImGuiCol_ButtonActive] = {0.75f, 0.30f, 0.05f, 1.f};
+    s.Colors[ImGuiCol_Header] = {0.18f, 0.46f, 0.85f, 0.50f};
+    s.Colors[ImGuiCol_HeaderHovered] = {0.26f, 0.54f, 0.92f, 0.78f};
+    s.Colors[ImGuiCol_HeaderActive] = sky;
+    s.Colors[ImGuiCol_Tab] = {0.10f, 0.16f, 0.38f, 1.f};
+    s.Colors[ImGuiCol_TabHovered] = {0.26f, 0.54f, 0.92f, 1.f};
+    s.Colors[ImGuiCol_TabSelected] = sky;
+    s.Colors[ImGuiCol_TabSelectedOverline] = gold;
+    s.Colors[ImGuiCol_SliderGrab] = gold;
+    s.Colors[ImGuiCol_SliderGrabActive] = {1.f, 0.92f, 0.50f, 1.f};
+    s.Colors[ImGuiCol_CheckMark] = gold;
+    s.Colors[ImGuiCol_TitleBg] = {0.07f, 0.10f, 0.24f, 1.f};
+    s.Colors[ImGuiCol_TitleBgActive] = {0.12f, 0.20f, 0.44f, 1.f};
+    s.Colors[ImGuiCol_ScrollbarGrab] = {0.24f, 0.44f, 0.82f, 0.78f};
+    s.Colors[ImGuiCol_ScrollbarGrabHovered] = sky;
+    s.Colors[ImGuiCol_Separator] = {0.35f, 0.48f, 0.85f, 0.45f};
+    s.Colors[ImGuiCol_TextSelectedBg] = {1.f, 0.84f, 0.25f, 0.35f};
+    s.Colors[ImGuiCol_NavCursor] = gold;
+    s.Colors[ImGuiCol_TextDisabled] = {0.69f, 0.74f, 0.88f, 1.f};
 }
 
-// Toy-brick studs along the top of the last item (a button), in its own colour, so it
-// looks like a brick. `count` 0: as many as fit.
-void studs(int count = 0) {
-    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-    const float height = b.y - a.y, width = b.x - a.x;
-    if (height <= 0.f || width <= 0.f) return;
-    const float stud = std::clamp(height * 0.42f, 8.f, 26.f);   // across
-    const float rise = stud * 0.28f;                             // how far above the top
-    if (count <= 0) count = std::clamp(static_cast<int>(width / (stud * 2.2f)), 1, 8);
-    const ImGuiCol which = ImGui::IsItemActive() ? ImGuiCol_ButtonActive : ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_Button;
-    const ImVec4 base = ImGui::GetStyleColorVec4(which);
-    const ImU32 body = ImGui::GetColorU32(base);
-    const ImU32 shade = ImGui::GetColorU32(ImVec4(base.x * 0.62f, base.y * 0.62f, base.z * 0.62f, base.w));
-    const ImU32 shine = ImGui::GetColorU32(ImVec4(std::min(1.f, base.x + 0.25f), std::min(1.f, base.y + 0.25f), std::min(1.f, base.z + 0.25f), base.w));
-    ImDrawList *draw = ImGui::GetWindowDrawList();
-    const float gap = width / static_cast<float>(count);
-    for (int i = 0; i < count; ++i) {
-        const float x = a.x + gap * (static_cast<float>(i) + 0.5f) - stud * 0.5f;
-        draw->AddRectFilled({x, a.y - rise}, {x + stud, a.y + 2.f}, body, stud * 0.18f, ImDrawFlags_RoundCornersTop);
-        draw->AddRect({x, a.y - rise}, {x + stud, a.y + 2.f}, shade, stud * 0.18f, ImDrawFlags_RoundCornersTop, 1.f);
-        draw->AddLine({x + stud * 0.22f, a.y - rise + 2.f}, {x + stud * 0.62f, a.y - rise + 2.f}, shine, 1.5f);
-    }
-}
-
-// A toy brick filling [a, b): `colour` on top, a darker lower edge, studs along the top.
-void brick(ImDrawList *draw, ImVec2 a, ImVec2 b, ImU32 colour, float scale) {
-    const ImVec4 c = ImGui::ColorConvertU32ToFloat4(colour);
-    const ImU32 dark = ImGui::GetColorU32(ImVec4(c.x * 0.6f, c.y * 0.6f, c.z * 0.6f, c.w));
-    const ImU32 light = ImGui::GetColorU32(ImVec4(std::min(1.f, c.x + 0.2f), std::min(1.f, c.y + 0.2f), std::min(1.f, c.z + 0.2f), c.w));
-    const float round = 6.f * scale, edge = 7.f * scale;
-    const float stud = 22.f * scale, rise = 6.f * scale;
-    const int count = std::clamp(static_cast<int>((b.x - a.x) / (stud * 2.4f)), 2, 10);
-    const float gap = (b.x - a.x) / static_cast<float>(count);
-    for (int i = 0; i < count; ++i) {
-        const float x = a.x + gap * (static_cast<float>(i) + 0.5f) - stud * 0.5f;
-        draw->AddRectFilled({x, a.y - rise}, {x + stud, a.y + 2.f}, colour, 4.f * scale, ImDrawFlags_RoundCornersTop);
-        draw->AddRect({x, a.y - rise}, {x + stud, a.y + 2.f}, dark, 4.f * scale, ImDrawFlags_RoundCornersTop, 1.f);
-        draw->AddLine({x + stud * 0.2f, a.y - rise + 2.f * scale}, {x + stud * 0.6f, a.y - rise + 2.f * scale}, light, 2.f * scale);
-    }
-    draw->AddRectFilled(a, b, dark, round);
-    draw->AddRectFilled(a, {b.x, b.y - edge}, colour, round);
-    draw->AddLine({a.x + round, a.y + 1.5f * scale}, {b.x - round, a.y + 1.5f * scale}, light, 1.5f * scale);
-}
-
-
-// LEGO Harry Potter's music: loose ATRAC3plus files in USRDIR/music, named by the
-// developers ("privit_drive.at3"). Titles for the list, in the files' order.
-std::vector<MusicTrack> loose_music(const fs::path &folder) {
-    static const std::pair<const char *, const char *> kTitles[] = {
-        {"hp_title", "Title theme"},
-        {"harrys_wondrous_world", "Harry's Wondrous World"},
-        {"privit_drive", "Privet Drive"},
-        {"diagon_ally", "Diagon Alley"},
-        {"gringots", "Gringotts"},
-        {"knockturn", "Knockturn Alley"},
-        {"station", "The station"},
-        {"hogwarts", "Hogwarts"},
-        {"learn_to_fly", "Learning to fly"},
-        {"potionclass", "Potions class"},
-        {"troll", "The troll"},
-        {"hp_quidich", "Quidditch"},
-        {"libray_restricted_section", "The Restricted Section"},
-        {"fluffy_harp", "Fluffy's harp"},
-        {"devils_snare_flying_keys", "Devil's Snare and the flying keys"},
-        {"chess", "Wizard's chess"},
-        {"forbiddenforest", "The Forbidden Forest"},
-        {"voldermort", "Voldemort"},
-        {"boss_duelingballisk", "Boss: the Basilisk"},
-    };
-    std::vector<MusicTrack> tracks;
-    std::error_code error;
-    std::vector<fs::path> files;
-    for (const fs::directory_entry &entry : fs::directory_iterator(folder, error))
-        if (entry.path().extension() == ".at3" || entry.path().extension() == ".AT3") files.push_back(entry.path());
-    std::sort(files.begin(), files.end());
-    for (const auto &[stem, title] : kTitles)  // the known ones in story order
-        for (const fs::path &file : files)
-            if (file.stem() == stem) tracks.push_back({-1, title, stem, file});
-    for (const fs::path &file : files)  // anything else, by its own name
-        if (std::none_of(tracks.begin(), tracks.end(), [&](const MusicTrack &track) { return track.file == file; }))
-            tracks.push_back({-1, file.stem().string(), file.stem().string(), file});
-    return tracks;
+// A rounded museum card filling [a, b), with a bright top accent bar.
+void room_card(ImDrawList *draw, ImVec2 a, ImVec2 b, ImU32 body, ImU32 accent, float scale) {
+    const float round = 10.f * scale;
+    draw->AddRectFilled(a, b, body, round);
+    draw->AddRectFilled(a, {b.x, a.y + 6.f * scale}, accent, round, ImDrawFlags_RoundCornersTop);
+    draw->AddRect(a, b, accent & 0x66FFFFFFu, round, 0, 1.5f);
 }
 
 // How [Launcher] MusicTrack names a track: its file's name, or its number in the archive.
@@ -413,15 +359,7 @@ private:
     void background();
     void header();
     void music_controls();
-    // The game's movies (catalog.hpp), and its music to choose from.
-    void movies_list();
-    std::vector<std::uint8_t> movie_data(const MovieFile &movie) const;
-    bool movies_playable() const;
-    void movie_player();
-    void play_movie(const MovieFile &movie);
-    void stop_movie();
-    void background_movie_frame();
-    void stop_background_movie();
+    // Music to choose from (catalog.hpp).
     void play_track(std::size_t index);
     // The Textures gallery (textures.hpp).
     void texture_page();
@@ -448,48 +386,23 @@ private:
     // The museum: its rooms, as cards.
     void museum_page();
     bool museum_open_{};
-    // The model viewer (models.hpp): every model and level in the archive.
-    void model_viewer();
-    void models_tab();
-    void levels_tab();
-    void show_model(std::size_t index);
-    void show_level(std::size_t index);
-    void view_canvas(const Model &model, ModelView &view, const std::vector<Model::Vertex> *posed = nullptr);
-    void animation_controls();
-    void export_model(const Model &model, const std::string &name, unsigned hidden);
-    void export_note();
-    std::unique_ptr<ModelLibrary> models_;
-    bool models_open_{};
-    char model_filter_[64]{};
-    int model_group_{-1};  // -1: every group
-    std::size_t model_index_{~std::size_t{0}};
-    std::optional<Model> model_;
-    std::string model_error_;
-    ModelView model_view_;
-    SDL_Texture *model_texture_{};
-    int model_texture_size_[2]{};
-    std::vector<std::uint8_t> model_pixels_;
-    bool model_dirty_{true};
-    int model_animation_{-1};  // into model_->animations, -1: standing still
-    float model_animation_time_{};
-    bool model_animation_playing_{true};
-    float model_animation_speed_{1.f};
-    std::vector<std::array<float, 16>> model_places_;
-    std::vector<Model::Vertex> model_posed_;
-    std::pair<int, float> model_posed_for_{-2, 0.f};
-    struct LevelLoad {
-        std::optional<Model> model;
-        std::string error;
-    };
-    bool levels_tab_{}, open_levels_tab_{};
-    std::size_t level_index_{~std::size_t{0}};
-    std::string level_error_;
-    std::optional<Model> level_;
-    std::future<LevelLoad> level_loading_;
-    ModelView level_view_{0.6f, 0.75f, 1.25f, {0.f, 0.f}, true, true, false, 0u, true, 1.f, 2.f};
-    std::string export_message_;
-    fs::path export_file_;
-    std::string shot_model_;  // GAYUNICORN_SHOT_MODELS
+    // The Boards viewer (boards.hpp): every board in peggle.xpr.
+    void boards_page();
+    void show_board(std::size_t index);
+    void redraw_board();
+    std::vector<BoardInfo> boards_;
+    bool boards_open_{}, boards_read_{};
+    char board_filter_[64]{};
+    int board_stage_{-1};  // -1: all, 0: not in stages, 1-11: stage number
+    std::size_t board_index_{~std::size_t{0}};
+    std::optional<Board> board_;
+    std::string board_error_;
+    BoardLook board_look_;
+    bool board_show_thumb_{};
+    bool board_has_thumb_{};
+    std::optional<Image> board_image_;
+    SDL_Texture *board_texture_{};
+    std::string shot_board_;  // GAYUNICORN_SHOT_BOARDS
     // Your collection (collection.hpp): the player's own scans of the box and the manual.
     void collection_page();
     void open_collection_item(int index);
@@ -524,20 +437,11 @@ private:
     int text_language_{};
     char text_filter_[64]{};
     std::pair<int, int> text_line_{-1, -1};  // book, line
-    // The Unused room: what the US disc carries but never shows.
+    // The Unused room: what the disc carries but does not show.
     void unused_page();
     bool unused_open_{}, unused_read_{}, shot_leftovers_{};
-    struct SharedProgram {
-        int number{};
-        std::string title, id, version, region;
-        std::uint32_t size{};
-    };
-    std::vector<SharedProgram> unused_programs_;
-    std::vector<std::pair<int, int>> unused_gaps_;  // empty index entries, as first-last ranges
-    std::size_t unused_empty_{};
-    std::optional<Image> unused_logo_;
-    SDL_Texture *unused_logo_texture_{};
-    std::string unused_japanese_;
+    std::vector<UnusedString> unused_strings_;
+    std::vector<BoardInfo> unused_boards_;
     std::vector<ProgramText> program_text_;
     bool program_text_read_{};
     int leftover_kind_{};
@@ -580,7 +484,7 @@ private:
     bool open_notes_{};
 
     // The XMB look: decoded once, on a thread; textures made when the window opens.
-    // LEGO Harry Potter's disc has PIC1 and ICON0; ICON1.PMF and SND0.AT3 are used when a disc has them.
+    // Peggle's disc has PIC1 and ICON0; ICON1.PMF and SND0.AT3 are used when a disc has them.
     std::unique_ptr<Mixer> mixer_;
     std::future<void> media_job_;
     bool media_loaded_{};
@@ -597,28 +501,12 @@ private:
     bool open_eboot_help_{};
     // The game's archive (archive.hpp), read by the media job.
     std::unique_ptr<GameArchive> archive_;
-    std::unique_ptr<FibArchive> fib_;  // LEGO Harry Potter's archive: the models
     // The music to choose from, and the one picked.
     std::vector<MusicTrack> tracks_;
     std::size_t track_{};
     std::future<std::vector<float>> track_job_;
     // Shuffle: a random track after each, played through (several times when short) and faded out.
     bool shuffle_{};
-    // The story's movies behind the main page: silent, a little faster.
-    bool movie_background_{true};
-    std::unique_ptr<Movie> background_movie_;
-    SDL_Texture *background_movie_texture_{};
-    std::vector<std::uint8_t> background_movie_pixels_;
-    int background_movie_at_{-1};
-    std::uint64_t background_movie_started_{};
-    // The movie player.
-    std::vector<MovieFolder> movies_;
-    bool open_movies_{};
-    std::unique_ptr<Movie> movie_;
-    std::string movie_title_;
-    SDL_Texture *movie_texture_{};
-    std::vector<std::uint8_t> movie_pixels_;
-    std::uint64_t movie_mouse_at_{};
 };
 
 bool Window::open() {
@@ -665,8 +553,8 @@ void Window::close() {
     drop_thumbnails();
     if (texture_view_ != nullptr) SDL_DestroyTexture(texture_view_);
     texture_view_ = nullptr;
-    stop_movie();
-    stop_background_movie();
+    if (board_texture_ != nullptr) SDL_DestroyTexture(board_texture_);
+    board_texture_ = nullptr;
     mixer_.reset();
     for (SDL_Texture **texture : {&background_, &icon_, &clip_texture_}) {
         if (*texture != nullptr) SDL_DestroyTexture(*texture);
@@ -746,7 +634,7 @@ void Window::eboot_help() {
                "screen shows (the language choice is enough). Close PPSSPP.");
     item("4.", "Back here, press Look again. GayUnicorn copies the file and moves on.");
     ImGui::Dummy({0, 4 * scale_});
-    ImGui::TextWrapped("PPSSPP saves it as ULUS10500.BIN in its memory stick folder, under PSP/SYSTEM/DUMP. "
+    ImGui::TextWrapped("PPSSPP saves it as NPEG00038.BIN in its memory stick folder, under PSP/SYSTEM/DUMP. "
                        "GayUnicorn looks in:");
     for (const fs::path &folder : dump_folders()) {
         ImGui::Bullet();
@@ -755,12 +643,12 @@ void Window::eboot_help() {
     }
     ImGui::TextWrapped("If Look again does not find it, your PPSSPP keeps its memory stick somewhere else (a portable "
                        "copy keeps it in the \"memstick\" folder next to PPSSPP; PPSSPP shows the folder in Settings > "
-                       "System). Press Choose file and pick ULUS10500.BIN there.");
+                       "System). Press Choose file and pick NPEG00038.BIN there.");
     ImGui::Dummy({0, 4 * scale_});
     ImGui::TextWrapped("Already decrypted it another way (an EBOOT.ELF from pspdecrypt, PRXdecrypter on a PSP...)? "
                        "Press Choose file and pick it: the name does not matter, only what is inside.");
-    ImGui::TextDisabled("It must be the USA version (ULUS-10500). The EBOOT.BIN inside the .iso does not work: it is "
-                        "the encrypted one.");
+    ImGui::TextDisabled("It must be Peggle (PSP, NPEG-00038, version 1.00). The EBOOT.BIN inside the .iso does not "
+                        "work: it is the encrypted one.");
     ImGui::Dummy({0, 6 * scale_});
     if (ImGui::Button("Get PPSSPP")) open_url("https://www.ppsspp.org/download/");
     ImGui::SameLine();
@@ -936,7 +824,6 @@ void Window::load_media() {
     if (!mixer_) mixer_ = std::make_unique<Mixer>();
     music_on_ = launcher_setting(where_, "Music", "true") != "false";
     music_volume_ = std::clamp(std::atoi(launcher_setting(where_, "MusicVolume", "80").c_str()), 0, 100);
-    movie_background_ = launcher_setting(where_, "MovieBackground", "true") != "false";
     if (media_loaded_ || media_job_.valid() || !fs::exists(psp_game())) return;
     media_job_ = std::async(std::launch::async, [this, folder = psp_game(), wanted = launcher_setting(where_, "MusicTrack")] {
         background_image_ = load_png(folder / "PIC1.PNG");
@@ -944,22 +831,14 @@ void Window::load_media() {
         clip_ = decode_clip(folder / "ICON1.PMF");
         try {
             archive_ = std::make_unique<GameArchive>(folder / "USRDIR");
-            movies_ = find_movies(*archive_);
-            tracks_ = find_music(*archive_);
-        } catch (const std::exception &) {
-            // Not Rengoku II's archive: LEGO Harry Potter's below.
-        }
-        try {
-            fib_ = std::make_unique<FibArchive>(folder / "USRDIR");
         } catch (const std::exception &e) {
             std::cerr << "[media] " << e.what() << std::endl;
         }
-        if (tracks_.empty()) tracks_ = loose_music(folder / "USRDIR" / "music");
-        if (movies_.empty()) movies_ = find_cutscenes(folder / "USRDIR" / "cutscenes");
+        tracks_ = find_music(folder / "USRDIR" / "music");
         if (fs::exists(folder / "SND0.AT3")) tracks_.insert(tracks_.begin(), MusicTrack{-1, "PSP menu theme", "", {}});
         track_ = 0u;
-        for (std::size_t i = 0u; i < tracks_.size(); ++i)  // the game's title theme, unless another was picked
-            if (tracks_[i].code == "hp_title") track_ = i;
+        for (std::size_t i = 0u; i < tracks_.size(); ++i)  // Morning, unless another was picked
+            if (tracks_[i].code == "morning") track_ = i;
         shuffle_ = wanted == "shuffle" && tracks_.size() > 1u;
         if (shuffle_) track_ = random_track();
         for (std::size_t i = 0u; i < tracks_.size(); ++i)
@@ -1007,55 +886,8 @@ void Window::media_frame() {
     if (mixer_ && mixer_->open()) {
         if (!music_.empty() && !mixer_->has_music()) mixer_->set_music(music_, music_plays());
         if (shuffle_ && !track_job_.valid() && mixer_->music_ended()) play_track(random_track());
-        mixer_->set_music_volume(music_on_ && movie_ == nullptr && !sounds_open_ && !sound_playing_ ? static_cast<float>(music_volume_) / 100.f : 0.f);
+        mixer_->set_music_volume(music_on_ && !sounds_open_ && !sound_playing_ ? static_cast<float>(music_volume_) / 100.f : 0.f);
     }
-    background_movie_frame();
-}
-
-// The story's movies, one after another in a random order, silent and 1.25x as
-// fast, behind the main page (PIC1 shows until the first frame).
-void Window::background_movie_frame() {
-    std::vector<const MovieFile *> list;
-    for (const MovieFolder &folder : movies_)
-        for (const MovieFile &movie : folder.movies)
-            if (movie.background) list.push_back(&movie);
-    const bool wanted = movie_background_ && movies_playable() && movie_ == nullptr && !history_open_ && !textures_open_ && !list.empty();
-    if (!wanted) {
-        stop_background_movie();
-        return;
-    }
-    if (background_movie_ == nullptr || background_movie_->finished()) {
-        static std::mt19937 random{std::random_device{}()};
-        std::size_t next = random() % list.size();
-        if (list.size() > 1u && static_cast<int>(next) == background_movie_at_) next = (next + 1u) % list.size();
-        background_movie_at_ = static_cast<int>(next);
-        background_movie_.reset();
-        std::vector<std::uint8_t> data = movie_data(*list[next]);
-        if (!data.empty()) background_movie_ = std::make_unique<Movie>(std::move(data), *mixer_, false, 1.25);
-        if (background_movie_ == nullptr || !background_movie_->ok()) {
-            background_movie_.reset();
-            movie_background_ = false;  // do not try every frame
-            return;
-        }
-        background_movie_started_ = SDL_GetTicks64();
-        if (background_movie_texture_ == nullptr)
-            background_movie_texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING,
-                                                          background_movie_->width(), background_movie_->height());
-        background_movie_pixels_.clear();
-    }
-    std::vector<std::uint8_t> pixels;
-    if (background_movie_->take_frame(pixels) && background_movie_texture_ != nullptr &&
-        pixels.size() == static_cast<std::size_t>(background_movie_->width()) * background_movie_->height() * 4u) {
-        SDL_UpdateTexture(background_movie_texture_, nullptr, pixels.data(), background_movie_->width() * 4);
-        background_movie_pixels_ = std::move(pixels);
-    }
-}
-
-void Window::stop_background_movie() {
-    background_movie_.reset();
-    if (background_movie_texture_ != nullptr) SDL_DestroyTexture(background_movie_texture_);
-    background_movie_texture_ = nullptr;
-    background_movie_pixels_.clear();
 }
 
 void Window::play_track(std::size_t index) {
@@ -1100,44 +932,23 @@ void Window::background() {
     draw->AddRectFilled(view->Pos, {view->Pos.x + view->Size.x, view->Pos.y + view->Size.y}, IM_COL32(18, 15, 26, 255));
     draw->AddImage(reinterpret_cast<ImTextureID>(background_), corner, {corner.x + width, corner.y + height}, {0, 0},
                    {1, 1}, IM_COL32(255, 255, 255, static_cast<int>(255 * fade)));
-    if (background_movie_ != nullptr && background_movie_texture_ != nullptr && !background_movie_pixels_.empty()) {
-        // The movie fills the window too, fading in over PIC1.
-        const float aspect = static_cast<float>(background_movie_->width()) / static_cast<float>(background_movie_->height());
-        float movie_width = view->Size.x, movie_height = movie_width / aspect;
-        if (movie_height < view->Size.y) {
-            movie_height = view->Size.y;
-            movie_width = movie_height * aspect;
-        }
-        const ImVec2 at{view->Pos.x + (view->Size.x - movie_width) * 0.5f, view->Pos.y + (view->Size.y - movie_height) * 0.5f};
-        const float shown = std::min(1.f, static_cast<float>(SDL_GetTicks64() - background_movie_started_) / 800.f);
-        draw->AddImage(reinterpret_cast<ImTextureID>(background_movie_texture_), at, {at.x + movie_width, at.y + movie_height},
-                       {0, 0}, {1, 1}, IM_COL32(255, 255, 255, static_cast<int>(255 * shown * fade)));
-    }
-    const ImU32 dark = IM_COL32(12, 10, 18, 230), clear = IM_COL32(12, 10, 18, 70);
+    const ImU32 dark = IM_COL32(12, 10, 22, 232), clear = IM_COL32(12, 10, 22, 95);
     draw->AddRectFilledMultiColor(view->Pos, {view->Pos.x + view->Size.x * 0.68f, view->Pos.y + view->Size.y}, dark,
                                   clear, clear, dark);
     draw->AddRectFilled({view->Pos.x + view->Size.x * 0.68f, view->Pos.y}, {view->Pos.x + view->Size.x, view->Pos.y + view->Size.y},
                         clear);
 }
 
-// Bottom right, as small as the update buttons: the movies behind, the music
-// on or off, and which.
+// Bottom right, as small as the update buttons: the music on or off, and which.
 void Window::music_controls() {
     if (tracks_.empty() && music_.empty()) return;
     const ImGuiStyle &style = ImGui::GetStyle();
     const float box = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x;
-    const bool movies = movies_playable() && !movies_.empty();
-    const float combo = (shuffle_ ? 230 : 160) * scale_;
-    const float width = (movies ? box + ImGui::CalcTextSize("Movies").x + style.ItemSpacing.x : 0.f) + box +
-                        ImGui::CalcTextSize("Music").x + style.ItemSpacing.x + 90 * scale_ + (tracks_.size() > 1u ? style.ItemSpacing.x + combo : 0.f);
+    const float combo = (shuffle_ ? 230 : 170) * scale_;
+    const float width = box + ImGui::CalcTextSize("Music").x + style.ItemSpacing.x + 90 * scale_ +
+                        (tracks_.size() > 1u ? style.ItemSpacing.x + combo : 0.f);
     ImGui::SameLine(ImGui::GetWindowWidth() - style.WindowPadding.x - width);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {3 * scale_, 0.f});
-    if (movies) {
-        if (ImGui::Checkbox("Movies##background", &movie_background_))
-            set_launcher_setting(where_, "MovieBackground", movie_background_ ? "true" : "false");
-        ImGui::SetItemTooltip("The game's movies behind this page, silent.");
-        ImGui::SameLine();
-    }
     if (ImGui::Checkbox("Music", &music_on_)) set_launcher_setting(where_, "Music", music_on_ ? "true" : "false");
     // How loud the music is (saved when the slider is let go).
     ImGui::SameLine();
@@ -1188,149 +999,15 @@ void Window::header() {
     ImGui::PopFont();
     ImGui::SameLine();
     ImGui::TextDisabled(GAYUNICORN_VERSION);
-    ImGui::TextDisabled("LEGO Harry Potter: Years 1-4, native on your computer");
+    ImGui::TextDisabled("Peggle, native on your computer");
     if (icon != nullptr) ImGui::EndGroup();
-}
-
-void Window::play_movie(const MovieFile &movie) {
-    stop_movie();
-    if (!mixer_) mixer_ = std::make_unique<Mixer>();
-    std::vector<std::uint8_t> data = movie_data(movie);
-    if (data.empty()) {
-        message_ = "This movie is not on the disc.";
-        return;
-    }
-    movie_ = std::make_unique<Movie>(std::move(data), *mixer_);
-    if (!movie_->ok()) {
-        message_ = movie_->error();
-        movie_.reset();
-        return;
-    }
-    movie_title_ = movie.title;
-    movie_mouse_at_ = SDL_GetTicks64();
-    movie_texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, movie_->width(),
-                                       movie_->height());
-}
-
-// A movie's file: loose on the disc or in Rengoku II's archive.
-std::vector<std::uint8_t> Window::movie_data(const MovieFile &movie) const {
-    if (!movie.file.empty()) {
-        std::ifstream in(movie.file, std::ios::binary);
-        return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    }
-    const ArchiveEntry *entry = archive_ != nullptr ? archive_->find(movie.number) : nullptr;
-    return entry != nullptr ? archive_->read(*entry) : std::vector<std::uint8_t>{};
-}
-
-// LEGO Harry Potter's cutscenes are decoded here; PSMF movies need FFmpeg.
-bool Window::movies_playable() const {
-    return media_available() || (!movies_.empty() && !movies_.front().movies.empty() && !movies_.front().movies.front().file.empty());
-}
-
-void Window::stop_movie() {
-    movie_.reset();
-    if (movie_texture_ != nullptr) SDL_DestroyTexture(movie_texture_);
-    movie_texture_ = nullptr;
-    movie_pixels_.clear();
-}
-
-// The movies in the game's archive, by kind: a popup.
-void Window::movies_list() {
-    if (open_movies_) {
-        ImGui::OpenPopup("Movies");
-        open_movies_ = false;
-    }
-    const ImGuiViewport *view = ImGui::GetMainViewport();
-    ImGui::SetNextWindowSize({view->Size.x * 0.7f, view->Size.y * 0.8f});
-    ImGui::SetNextWindowPos({view->Pos.x + view->Size.x * 0.5f, view->Pos.y + view->Size.y * 0.5f}, ImGuiCond_Always,
-                            {0.5f, 0.5f});
-    if (!ImGui::BeginPopupModal("Movies", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) return;
-    const float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
-    ImGui::BeginChild("list", {0, -footer}, ImGuiChildFlags_Borders);
-    const MovieFile *chosen = nullptr;
-    for (const MovieFolder &folder : movies_) {
-        ImGui::PushID(folder.title.c_str());
-        if (ImGui::CollapsingHeader(folder.title.c_str(), &folder == &movies_.front() ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
-            for (const MovieFile &movie : folder.movies) {
-                ImGui::PushID(&movie);
-                if (ImGui::Selectable(movie.title.c_str())) chosen = &movie;
-                ImGui::PopID();
-                if (!movie.file.empty()) ImGui::SetItemTooltip("%s", movie.note.c_str());
-                else if (movie.note.empty()) ImGui::SetItemTooltip("Archive file %d", movie.number);
-                else ImGui::SetItemTooltip("%s\nArchive file %d", movie.note.c_str(), movie.number);
-            }
-        }
-        ImGui::PopID();
-    }
-    ImGui::EndChild();
-    if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight))
-        ImGui::CloseCurrentPopup();
-    if (!movies_playable()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("This build cannot play movies (no FFmpeg).");
-    }
-    if (chosen != nullptr) {
-        ImGui::CloseCurrentPopup();
-        play_movie(*chosen);
-    }
-    ImGui::EndPopup();
-}
-
-// A movie fills the window; its controls show while the mouse moves.
-void Window::movie_player() {
-    if (movie_->take_frame(movie_pixels_) && movie_texture_ != nullptr &&
-        movie_pixels_.size() >= static_cast<std::size_t>(movie_->width()) * movie_->height() * 4u)
-        SDL_UpdateTexture(movie_texture_, nullptr, movie_pixels_.data(), movie_->width() * 4);
-    const ImGuiViewport *view = ImGui::GetMainViewport();
-    ImDrawList *draw = ImGui::GetBackgroundDrawList();
-    draw->AddRectFilled(view->Pos, {view->Pos.x + view->Size.x, view->Pos.y + view->Size.y}, IM_COL32(0, 0, 0, 255));
-    if (movie_texture_ != nullptr && !movie_pixels_.empty() && movie_->height() > 0) {
-        const float aspect = static_cast<float>(movie_->width()) / static_cast<float>(movie_->height());
-        float width = view->Size.x, height = width / aspect;
-        if (height > view->Size.y) {
-            height = view->Size.y;
-            width = height * aspect;
-        }
-        const ImVec2 corner{view->Pos.x + (view->Size.x - width) * 0.5f, view->Pos.y + (view->Size.y - height) * 0.5f};
-        draw->AddImage(reinterpret_cast<ImTextureID>(movie_texture_), corner, {corner.x + width, corner.y + height});
-    }
-    ImGuiIO &io = ImGui::GetIO();
-    if (io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f) movie_mouse_at_ = SDL_GetTicks64();
-    if (ImGui::IsKeyPressed(ImGuiKey_Space) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown))
-        movie_->set_paused(!movie_->paused());
-    bool stop = ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight) || movie_->finished();
-    if (movie_->paused() || SDL_GetTicks64() - movie_mouse_at_ < 2500u) {
-        ImGui::SetNextWindowPos({view->Pos.x + view->Size.x * 0.5f, view->Pos.y + view->Size.y - 20 * scale_},
-                                ImGuiCond_Always, {0.5f, 1.f});
-        ImGui::SetNextWindowBgAlpha(0.75f);
-        ImGui::Begin("movie", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-                                           ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove);
-        ImGui::TextUnformatted(movie_title_.c_str());
-        const double at = movie_->position(), total = movie_->duration();
-        const auto clock = [](double seconds) {
-            const int whole = static_cast<int>(std::max(0.0, seconds));
-            char text[16];
-            std::snprintf(text, sizeof text, "%d:%02d", whole / 60, whole % 60);
-            return std::string(text);
-        };
-        const std::string label = clock(at) + " / " + clock(total);
-        ImGui::ProgressBar(total > 0.0 ? static_cast<float>(std::min(1.0, at / total)) : 0.f, {360 * scale_, 0},
-                           label.c_str());
-        if (ImGui::Button(movie_->paused() ? "Play" : "Pause")) movie_->set_paused(!movie_->paused());
-        ImGui::SameLine();
-        if (ImGui::Button("Stop")) stop = true;
-        ImGui::SameLine();
-        ImGui::TextDisabled("Space: pause   Esc: back");
-        ImGui::End();
-    }
-    if (stop) stop_movie();
 }
 
 // ---- The Textures gallery (textures.hpp)
 
 namespace {
 
-const char *kTextureKinds[] = {"Everything", "Menus and screens", "Scenes", "Models", "Other files"};
+const char *kTextureKinds[] = {"Everything", "Screens", "Levels", "Masters", "Fonts", "Languages", "Other"};
 
 std::string lower_text(std::string text) {
     for (char &c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -1424,7 +1101,7 @@ void Window::texture_page() {
     const float list_width = std::max(260 * scale_, view->Size.x * 0.24f);
     ImGui::BeginChild("list", {list_width, 0}, ImGuiChildFlags_Borders);
     ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##filter", "Search (scene, model, file number)", texture_filter_, sizeof(texture_filter_));
+    ImGui::InputTextWithHint("##filter", "Search (images, levels, master, language...)", texture_filter_, sizeof(texture_filter_));
     ImGui::SetNextItemWidth(-1);
     if (ImGui::Combo("##kind", &texture_kind_, kTextureKinds, IM_ARRAYSIZE(kTextureKinds))) texture_gallery_ = true;
     ImGui::TextDisabled("%zu of %zu", shown.size(), entries.size());
@@ -1517,7 +1194,8 @@ void Window::texture_page() {
                         draw->AddRect(corner, {corner.x + cell, corner.y + cell}, IM_COL32(242, 200, 90, 255), 0.f, 0, 2.f);
                         ImGui::SetTooltip("%s  %dx%d, %s", entry.name.c_str(), entry.width, entry.height, entry.format.c_str());
                     }
-                    std::string label = entry.name;
+                    const std::size_t slash = entry.name.rfind('/');
+                    std::string label = slash != std::string::npos ? entry.name.substr(slash + 1u) : entry.name;
                     if (label.size() > 16u) label = label.substr(0u, 15u) + "~";
                     ImGui::TextDisabled("%s", label.c_str());
                     ImGui::EndGroup();
@@ -1562,13 +1240,13 @@ void Window::texture_page() {
 
 // The game's story to read: chapters on the left, the text on the right in a
 // column of comfortable width, over the dimmed background.
-// ---- The museum and its model viewer (models.hpp)
+// ---- The museum and its Boards viewer (boards.hpp)
 
 void Window::museum_page() {
     background();
     const ImGuiViewport *view = ImGui::GetMainViewport();
     ImGui::GetBackgroundDrawList()->AddRectFilled(view->Pos, {view->Pos.x + view->Size.x, view->Pos.y + view->Size.y},
-                                                  IM_COL32(4, 8, 22, 200));
+                                                  IM_COL32(8, 7, 20, 210));
     ImGui::SetNextWindowPos(view->Pos);
     ImGui::SetNextWindowSize(view->Size);
     ImGui::SetNextWindowBgAlpha(0.f);
@@ -1578,7 +1256,7 @@ void Window::museum_page() {
     if (step_font != nullptr) ImGui::PushFont(step_font);
     ImGui::TextUnformatted("Museum");
     if (step_font != nullptr) ImGui::PopFont();
-    ImGui::TextDisabled("Everything in your game, to look at, turn around and keep.");
+    ImGui::TextDisabled("Everything in your copy of Peggle, to look at, listen to and keep.");
     struct Room {
         const char *name, *about;
         bool *open;
@@ -1586,21 +1264,21 @@ void Window::museum_page() {
     };
     const bool disc = archive_ != nullptr;
     const Room rooms[] = {
-        {"History", "The story of LEGO Harry Potter: Years 1-4: two studios, four years at Hogwarts, and the PSP version the remaster left behind.", &history_open_, true},
-        {"Models", "Every 3D model in the game: characters, creatures, props and pickups, to turn around and export for Blender.", &models_open_, fib_ != nullptr},
-        {"Sounds", "A sound test: the game's music and every sound effect, to hear and save.", &sounds_open_, disc},
-        {"Text", "Every line of text in five languages: the dialogue, the tutorial, the parts, the manual and the story's scripts.", &texts_open_, disc},
-        {"Textures", "Every picture: menus, screens, fonts, the levels' and the models' textures. Save them as PNG.", &textures_open_, disc},
-        {"Movies", "Every cutscene in the game, year by year, with its sound.", &open_movies_, !movies_.empty()},
-        {"Unused", "What the disc carries but never shows: Europe's game-sharing program and logo, stand-ins, a line of Japanese, empty numbers.", &unused_open_, disc},
+        {"History", "The story of Peggle: pachinko, 300 prototypes, PopCap, and its arrival on PSP.", &history_open_, true},
+        {"Boards", "Every board in peggle.xpr: pegs, bricks, walls and moving pieces, drawn over their backgrounds.", &boards_open_, disc},
+        {"Sounds", "A sound test: Peggle's music, the 62 beats, and every sound effect, to hear and save.", &sounds_open_, disc},
+        {"Text", "Every line of text in five languages: the boards, the masters, the trophies and strings.xml.", &texts_open_, disc},
+        {"Textures", "Every picture: screens, levels, masters, fonts and language graphics. Save them as PNG.", &textures_open_, disc},
+        {"Unused", "Commented-out lines in strings.xml, boards outside Adventure, and text inside the program.", &unused_open_, disc},
         {"Your collection", "Your own scans or photos of the box, the manual and the UMD, kept here.", &scans_open_, true},
     };
     const float pad = ImGui::GetStyle().ItemSpacing.x;
     const float width = ImGui::GetContentRegionAvail().x;
-    const int columns = width > 900 * scale_ ? 3 : 2;
-    const float card_w = (width - pad * static_cast<float>(columns - 1)) / static_cast<float>(columns), card_h = 108 * scale_;
+    const int columns = width > 760 * scale_ ? 3 : 2;
+    const float card_w = (width - pad * static_cast<float>(columns - 1)) / static_cast<float>(columns), card_h = 104 * scale_;
+    ImGui::BeginChild("rooms", {0, 0}, ImGuiChildFlags_None);
     int column = 0, shown_rooms = 0;
-    ImGui::Dummy({0, 6 * scale_});  // room for the studs
+    ImGui::Dummy({0, 4 * scale_});
     for (const Room &room : rooms) {
         if (!room.shown) continue;
         if (column == 0 && shown_rooms > 0) ImGui::Dummy({0, 4 * scale_});
@@ -1610,465 +1288,218 @@ void Window::museum_page() {
         if (ImGui::InvisibleButton("room", {card_w, card_h})) *room.open = true;
         const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
         ImDrawList *draw = ImGui::GetWindowDrawList();
-        // Each room a toy brick, in turn red, blue, yellow and green; lighter under the pointer.
         struct Paint {
-            ImU32 brick, hot, title, text;
+            ImU32 body, hot, accent;
         };
+        // Rotating Peggle / unicorn rainbow accents on deep translucent panels.
         static constexpr Paint kPaints[] = {
-            {IM_COL32(201, 26, 9, 235), IM_COL32(232, 52, 30, 245), IM_COL32(255, 255, 255, 255), IM_COL32(255, 222, 214, 255)},
-            {IM_COL32(0, 85, 191, 235), IM_COL32(20, 110, 225, 245), IM_COL32(255, 255, 255, 255), IM_COL32(214, 230, 255, 255)},
-            {IM_COL32(242, 196, 0, 240), IM_COL32(255, 214, 40, 250), IM_COL32(40, 28, 0, 255), IM_COL32(70, 52, 8, 255)},
-            {IM_COL32(35, 120, 65, 235), IM_COL32(48, 150, 82, 245), IM_COL32(255, 255, 255, 255), IM_COL32(214, 245, 222, 255)},
+            {IM_COL32(28, 22, 54, 232), IM_COL32(44, 34, 80, 244), IM_COL32(255, 130, 45, 255)},   // orange peg
+            {IM_COL32(18, 30, 62, 232), IM_COL32(28, 48, 92, 244), IM_COL32(70, 165, 255, 255)},   // blue peg
+            {IM_COL32(38, 20, 60, 232), IM_COL32(58, 30, 88, 244), IM_COL32(205, 110, 255, 255)},  // purple peg
+            {IM_COL32(18, 42, 46, 232), IM_COL32(28, 64, 68, 244), IM_COL32(80, 220, 135, 255)},   // green peg
+            {IM_COL32(48, 36, 22, 232), IM_COL32(70, 54, 32, 244), IM_COL32(255, 214, 70, 255)},   // gold
+            {IM_COL32(50, 20, 46, 232), IM_COL32(74, 30, 66, 244), IM_COL32(255, 120, 190, 255)},  // pink
         };
-        const Paint &paint = kPaints[shown_rooms++ % 4];
-        brick(draw, corner, {corner.x + card_w, corner.y + card_h}, hot ? paint.hot : paint.brick, scale_);
-        if (hot) draw->AddRect({corner.x - 2.f, corner.y - 2.f}, {corner.x + card_w + 2.f, corner.y + card_h + 2.f}, IM_COL32(255, 255, 255, 200),
-                               7.f * scale_, 0, 2.f);
+        const Paint &paint = kPaints[shown_rooms++ % 6];
+        room_card(draw, corner, {corner.x + card_w, corner.y + card_h}, hot ? paint.hot : paint.body, paint.accent, scale_);
+        if (hot) draw->AddRect({corner.x - 1.f, corner.y - 1.f}, {corner.x + card_w + 1.f, corner.y + card_h + 1.f},
+                               paint.accent, 10.f * scale_, 0, 2.f);
         const float inset = 16 * scale_;
         if (step_font != nullptr) ImGui::PushFont(step_font);
-        draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {corner.x + inset, corner.y + inset * 0.7f}, paint.title, room.name);
+        draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {corner.x + inset, corner.y + inset * 0.9f},
+                      IM_COL32(255, 255, 255, 255), room.name);
         const float title_h = ImGui::GetFontSize();
         if (step_font != nullptr) ImGui::PopFont();
-        draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {corner.x + inset, corner.y + inset * 0.7f + title_h + 6 * scale_},
-                      paint.text, room.about, nullptr, card_w - inset * 2.f);
+        draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {corner.x + inset, corner.y + inset * 0.9f + title_h + 6 * scale_},
+                      IM_COL32(215, 222, 242, 255), room.about, nullptr, card_w - inset * 2.f);
         ImGui::PopID();
         column = (column + 1) % columns;
     }
-    movies_list();
+    ImGui::EndChild();
     ImGui::End();
 }
 
-void Window::show_model(std::size_t index) {
-    const ModelEntry &entry = models_->entries()[index];
-    model_index_ = index;
-    model_error_.clear();
-    model_ = models_->load(entry, model_error_);
-    model_view_ = ModelView{model_view_.yaw, model_view_.pitch, 1.f, {0.f, 0.f}, model_view_.textured,
-                            model_view_.lighting, model_view_.wireframe};
-    model_dirty_ = true;
-    model_animation_ = model_ && !model_->animations.empty() ? 0 : -1;
-    model_animation_time_ = 0.f;
-    model_animation_playing_ = true;
-    model_posed_.clear();
-    model_posed_for_ = {-2, 0.f};
+void Window::redraw_board() {
+    if (board_texture_ != nullptr) {
+        SDL_DestroyTexture(board_texture_);
+        board_texture_ = nullptr;
+    }
+    board_image_.reset();
+    if (archive_ == nullptr || board_index_ >= boards_.size()) return;
+    const BoardInfo &info = boards_[board_index_];
+    if (board_show_thumb_) {
+        board_image_ = board_thumbnail(*archive_, info.file);
+    } else if (board_) {
+        board_image_ = draw_board(*archive_, info.file, *board_, board_look_);
+    }
+    if (board_image_) board_texture_ = texture_of(*board_image_);
 }
 
-// The model's animations: which one, play / pause, where in it.
-void Window::animation_controls() {
-    if (!model_ || model_->bones.empty()) return;
-    const std::vector<Animation> &list = model_->animations;
-    if (model_animation_ >= static_cast<int>(list.size())) model_animation_ = -1;
-    const Animation *animation = model_animation_ >= 0 ? &list[model_animation_] : nullptr;
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Animation");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(170 * scale_);
-    const std::string current = animation != nullptr ? (animation->name.empty() ? "motion " + std::to_string(model_animation_) : animation->name)
-                                                     : std::string("Standing still");
-    bool changed = false;
-    if (ImGui::BeginCombo("##animation", current.c_str(), ImGuiComboFlags_HeightLarge)) {
-        if (ImGui::Selectable("Standing still", animation == nullptr)) model_animation_ = -1, changed = true;
-        for (std::size_t i = 0u; i < list.size(); ++i) {
-            char label[96];
-            std::snprintf(label, sizeof label, "%s  (%.1f s)##%zu", list[i].name.empty() ? "motion" : list[i].name.c_str(), list[i].seconds(), i);
-            if (ImGui::Selectable(label, static_cast<int>(i) == model_animation_)) model_animation_ = static_cast<int>(i), changed = true;
-        }
-        ImGui::EndCombo();
-    }
-    ImGui::SetItemTooltip("%zu animations, %zu bones.", list.size(), model_->bones.size());
-    if (changed) {
-        model_animation_time_ = 0.f;
-        model_animation_playing_ = true;
-        animation = model_animation_ >= 0 ? &list[model_animation_] : nullptr;
-    }
-    if (animation != nullptr) {
-        ImGui::SameLine();
-        if (ImGui::Button(model_animation_playing_ ? "Pause" : "Play", {60 * scale_, 0})) model_animation_playing_ ^= true;
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(std::max(80.f, ImGui::GetContentRegionAvail().x - 100 * scale_));
-        const float length = std::max(animation->seconds(), 1.f / animation->rate);
-        if (ImGui::SliderFloat("##time", &model_animation_time_, 0.f, length, "%.2f s")) model_animation_playing_ = false;
-        ImGui::SetItemTooltip("Frames %.0f to %.0f, at %.0f a second", animation->first, animation->last, animation->rate);
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(80 * scale_);
-        ImGui::SliderFloat("##speed", &model_animation_speed_, 0.1f, 2.f, "%.1fx");
-        ImGui::SetItemTooltip("Speed");
-        if (model_animation_playing_) {
-            model_animation_time_ += ImGui::GetIO().DeltaTime * model_animation_speed_;
-            if (model_animation_time_ > length) model_animation_time_ = std::fmod(model_animation_time_, length);
-        }
-    } else if (list.empty()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("(no animations of its own)");
-    }
-    const float time = std::min(model_animation_time_, animation != nullptr ? animation->seconds() : 0.f);
-    if (!model_posed_.empty() && model_posed_for_ == std::pair{model_animation_, time}) return;
-    model_posed_for_ = {model_animation_, time};
-    const float frame = animation != nullptr ? animation->first + time * animation->rate : 0.f;
-    pose_bones(*model_, animation, frame, model_places_);
-    pose_model(*model_, model_places_, model_posed_);
-    model_dirty_ = true;
+void Window::show_board(std::size_t index) {
+    board_index_ = index;
+    board_error_.clear();
+    board_.reset();
+    if (archive_ == nullptr || index >= boards_.size()) return;
+    board_ = read_board(*archive_, boards_[index].file, board_error_);
+    board_has_thumb_ = board_thumbnail(*archive_, boards_[index].file).has_value();
+    if (board_show_thumb_ && !board_has_thumb_) board_show_thumb_ = false;
+    redraw_board();
 }
 
-// The models and levels: a list on the left, the picked one on the right
-// (drag to turn it, right-drag to move it, wheel to zoom).
-void Window::model_viewer() {
-    if (models_ == nullptr && fib_ != nullptr) models_ = std::make_unique<ModelLibrary>(*fib_);
-    if (models_ == nullptr) {  // the archive is still being read, or is missing
-        if (media_loaded_) models_open_ = false;
-        else background();
-        return;
+// Every Peggle board: list on the left (search, stage filter), the drawn board on the right.
+void Window::boards_page() {
+    if (!boards_read_ && archive_ != nullptr) {
+        boards_ = list_boards(*archive_);
+        boards_read_ = true;
     }
-    if (!shot_model_.empty() && models_->ready()) {
-        for (std::size_t i = 0; i < models_->entries().size(); ++i)
-            if (models_->entries()[i].name == shot_model_ && !models_->entries()[i].label.empty()) {
-                if (models_->entries()[i].group == ModelGroup::Levels) open_levels_tab_ = true, show_level(i);
-                else show_model(i);
+    if (!shot_board_.empty() && boards_read_) {
+        for (std::size_t i = 0u; i < boards_.size(); ++i)
+            if (lower_text(boards_[i].file) == lower_text(shot_board_) || lower_text(boards_[i].name) == lower_text(shot_board_)) {
+                show_board(i);
                 break;
             }
-        shot_model_.clear();
+        shot_board_.clear();
     }
     const ImGuiViewport *view = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(view->Pos);
     ImGui::SetNextWindowSize(view->Size);
-    ImGui::Begin("Models", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-    if (ImGui::Button("Back") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) models_open_ = false;
+    ImGui::Begin("Boards", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    if (ImGui::Button("Back") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) boards_open_ = false;
     ImGui::SameLine();
-    if (ImGui::BeginTabBar("viewer")) {
-        if (ImGui::BeginTabItem("Models", nullptr, open_levels_tab_ ? 0 : ImGuiTabItemFlags_None)) {
-            if (levels_tab_) model_dirty_ = true;
-            levels_tab_ = false;
-            models_tab();
-            ImGui::EndTabItem();
-        }
-        // The levels (.blvl) are not read yet: no tab until there is one.
-        const bool any_level = std::any_of(models_->entries().begin(), models_->entries().end(),
-                                           [](const ModelEntry &entry) { return entry.group == ModelGroup::Levels; });
-        if (any_level && ImGui::BeginTabItem("Levels", nullptr, open_levels_tab_ ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None)) {
-            if (!levels_tab_) model_dirty_ = true;
-            levels_tab_ = true;
-            levels_tab();
-            ImGui::EndTabItem();
-        }
-        open_levels_tab_ = false;
-        ImGui::EndTabBar();
-    }
-    ImGui::End();
-}
-
-void Window::models_tab() {
-    const ImGuiViewport *view = ImGui::GetMainViewport();
-    const float list_width = std::max(260 * scale_, view->Size.x * 0.26f);
-    ImGui::BeginChild("list", {list_width, 0}, ImGuiChildFlags_Borders);
-    if (!models_->ready()) {
+    if (step_font != nullptr) ImGui::PushFont(step_font);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Boards");
+    if (step_font != nullptr) ImGui::PopFont();
+    if (!boards_read_) {
         ImGui::TextDisabled("Reading the game's archive...");
-        ImGui::ProgressBar(models_->progress());
-    } else {
-        ImGui::SetNextItemWidth(-1);
-        ImGui::InputTextWithHint("##filter", "Search", model_filter_, sizeof(model_filter_));
-        static const ModelGroup kGroups[] = {ModelGroup::Characters, ModelGroup::Props, ModelGroup::Pickups, ModelGroup::Other};
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##group", model_group_ < 0 ? "Every kind" : group_name(kGroups[model_group_]))) {
-            if (ImGui::Selectable("Every kind", model_group_ < 0)) model_group_ = -1;
-            for (int g = 0; g < 4; ++g)
-                if (ImGui::Selectable(group_name(kGroups[g]), g == model_group_)) model_group_ = g;
-            ImGui::EndCombo();
+        ImGui::End();
+        return;
+    }
+
+    int max_stage = 0;
+    for (const BoardInfo &b : boards_) max_stage = std::max(max_stage, b.stage);
+    const std::string filter = lower_text(board_filter_);
+    std::vector<std::size_t> shown;
+    for (std::size_t i = 0u; i < boards_.size(); ++i) {
+        const BoardInfo &b = boards_[i];
+        if (board_stage_ >= 0 && b.stage != board_stage_) continue;
+        if (!filter.empty() && lower_text(b.name).find(filter) == std::string::npos &&
+            lower_text(b.file).find(filter) == std::string::npos &&
+            lower_text(b.master).find(filter) == std::string::npos &&
+            lower_text(b.stage_name).find(filter) == std::string::npos)
+            continue;
+        shown.push_back(i);
+    }
+
+    const float list_width = std::max(270 * scale_, view->Size.x * 0.27f);
+    ImGui::BeginChild("list", {list_width, 0}, ImGuiChildFlags_Borders);
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##filter", "Search (board, stage, master)", board_filter_, sizeof(board_filter_));
+    ImGui::SetNextItemWidth(-1);
+    const std::string stage_label = board_stage_ < 0 ? "All stages" : board_stage_ == 0 ? "Not in stages" : "Stage " + std::to_string(board_stage_);
+    if (ImGui::BeginCombo("##stage", stage_label.c_str())) {
+        if (ImGui::Selectable("All stages", board_stage_ < 0)) board_stage_ = -1;
+        for (int s = 1; s <= max_stage; ++s) {
+            const std::string item = "Stage " + std::to_string(s);
+            if (ImGui::Selectable(item.c_str(), board_stage_ == s)) board_stage_ = s;
         }
-        const std::string filter = lower_text(model_filter_);
-        std::vector<std::size_t> shown;
-        std::size_t total = 0;
-        const auto &entries = models_->entries();
-        for (std::size_t i = 0; i < entries.size(); ++i) {
-            const ModelEntry &entry = entries[i];
-            if (entry.group == ModelGroup::Levels || entry.label.empty()) continue;
-            ++total;
-            if (model_group_ >= 0 && entry.group != kGroups[model_group_]) continue;
-            if (!filter.empty() && lower_text(entry.label).find(filter) == std::string::npos &&
-                lower_text(entry.name).find(filter) == std::string::npos)
-                continue;
-            shown.push_back(i);
+        if (ImGui::Selectable("Not in stages", board_stage_ == 0)) board_stage_ = 0;
+        ImGui::EndCombo();
+    }
+    ImGui::TextDisabled("%zu of %zu boards", shown.size(), boards_.size());
+    ImGui::BeginChild("names");
+    std::size_t chosen = ~std::size_t{0};
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(shown.size()));
+    while (clipper.Step())
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+            const BoardInfo &b = boards_[shown[i]];
+            std::string label = b.stage > 0 ? std::to_string(b.stage) + ". " + b.name : b.name;
+            if (!b.in_game) label += " (unused)";
+            ImGui::PushID(static_cast<int>(shown[i]));
+            if (ImGui::Selectable(label.c_str(), shown[i] == board_index_)) chosen = shown[i];
+            ImGui::PopID();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("levels/%s.dat%s%s%s%s", b.file.c_str(),
+                                  b.stage_name.empty() ? "" : ("\n" + b.stage_name).c_str(),
+                                  b.master.empty() ? "" : (" — " + b.master).c_str(),
+                                  b.in_game ? "" : "\nNot listed in stages.cfg", "");
         }
-        ImGui::TextDisabled("%zu of %zu", shown.size(), total);
-        ImGui::BeginChild("names");
-        ImGuiListClipper clipper;
-        clipper.Begin(static_cast<int>(shown.size()));
-        std::size_t chosen = ~std::size_t{0};
-        ModelGroup previous_group = ModelGroup::Levels;
-        while (clipper.Step())
-            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
-                const ModelEntry &entry = entries[shown[i]];
-                (void)previous_group;
-                char label[160];
-                std::snprintf(label, sizeof label, "%s##%zu", entry.label.c_str(), shown[i]);
-                if (ImGui::Selectable(label, shown[i] == model_index_)) chosen = shown[i];
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("models/%s/%s.bfnmdl\n%s", entry.name.c_str(), entry.name.c_str(), group_name(entry.group));
-            }
-        if (!shown.empty() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsAnyItemActive()) {
-            const auto at = std::find(shown.begin(), shown.end(), model_index_);
-            if (ImGui::IsKeyPressed(ImGuiKey_DownArrow) && at != shown.end() && at + 1 != shown.end()) chosen = *(at + 1);
-            if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) && at != shown.end() && at != shown.begin()) chosen = *(at - 1);
-        }
-        ImGui::EndChild();
-        if (chosen != ~std::size_t{0}) show_model(chosen);
+    if (!shown.empty() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsAnyItemActive()) {
+        const auto at = std::find(shown.begin(), shown.end(), board_index_);
+        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow) && at != shown.end() && at + 1 != shown.end()) chosen = *(at + 1);
+        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) && at != shown.end() && at != shown.begin()) chosen = *(at - 1);
     }
     ImGui::EndChild();
+    ImGui::EndChild();
+    if (chosen != ~std::size_t{0}) show_board(chosen);
+
     ImGui::SameLine();
     ImGui::BeginChild("view", {0, 0}, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    const std::string name = model_index_ < models_->entries().size() ? models_->entries()[model_index_].name : std::string();
-    if (model_) {
-        bool changed = ImGui::Checkbox("Textures", &model_view_.textured);
-        ImGui::SameLine();
-        changed |= ImGui::Checkbox("Light", &model_view_.lighting);
-        ImGui::SameLine();
-        changed |= ImGui::Checkbox("Wireframe", &model_view_.wireframe);
-        ImGui::SameLine();
-        if (ImGui::Button("Reset view")) {
-            model_view_ = ModelView{0.6f, 0.3f, 1.f, {0.f, 0.f}, model_view_.textured, model_view_.lighting, model_view_.wireframe};
-            changed = true;
-        }
-        if (ImGui::Button("Export for Blender")) export_model(*model_, name, 0u);
-        ImGui::SetItemTooltip("Saves it as a .glb (glTF) with its textures, bones and animations:\nin Blender, File > Import > glTF 2.0.");
-        if (changed) model_dirty_ = true;
-        ImGui::SameLine();
-        export_note();
-        if (export_message_.empty()) ImGui::NewLine();
-        std::size_t triangles = 0u;
-        for (const Model::Batch &batch : model_->batches) triangles += batch.triangles.size() / 3u;
-        ImGui::TextDisabled("%s   %zu vertices, %zu triangles, %zu bones%s", name.c_str(), model_->vertices.size(), triangles,
-                            model_->bones.size(), model_->skinned ? ", skinned" : "");
-        std::string textures;
-        for (const std::string &texture : model_->texture_names)
-            if (!texture.empty() && textures.find(texture) == std::string::npos) textures += (textures.empty() ? "" : ", ") + texture;
-        ImGui::SameLine();
-        ImGui::TextDisabled("  Textures: %s", textures.empty() ? "its own" : textures.c_str());
-        if (!model_->missing.empty()) {
-            std::string missing;
-            for (const std::string &texture : model_->missing)
-                if (missing.find(texture) == std::string::npos) missing += (missing.empty() ? "" : ", ") + texture;
-            ImGui::TextColored({1.f, 0.6f, 0.4f, 1.f}, "Not in the archive: %s%s", missing.c_str(),
-                               missing == "dmy.bmp" ? " (a stand-in name)" : "");
-        }
-        animation_controls();
-        view_canvas(*model_, model_view_, model_posed_.empty() ? nullptr : &model_posed_);
-    } else if (!model_error_.empty()) {
-        ImGui::TextColored({1.f, 0.6f, 0.4f, 1.f}, "%s: %s", name.c_str(), model_error_.c_str());
+    if (board_index_ >= boards_.size()) {
+        ImGui::TextWrapped("Pick a board on the left to see its layout as the game starts it. Up and down walk the list.");
     } else {
-        ImGui::TextDisabled("Choose a model: drag to turn it, right-drag to move it, wheel to zoom.");
-    }
-    ImGui::EndChild();
-}
-
-void Window::show_level(std::size_t index) {
-    level_index_ = index;
-    level_error_.clear();
-    level_.reset();
-    const ModelLibrary *library = models_.get();
-    const ModelEntry entry = models_->entries()[index];
-    level_loading_ = std::async(std::launch::async, [library, entry] {
-        LevelLoad result;
-        result.model = library->load_level(entry, result.error);
-        return result;
-    });
-}
-
-void Window::levels_tab() {
-    if (level_loading_.valid() && level_loading_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        LevelLoad result = level_loading_.get();
-        level_ = std::move(result.model);
-        level_error_ = result.error;
-        const ModelView kept = level_view_;
-        level_view_ = ModelView{};
-        level_view_.pitch = 0.75f, level_view_.zoom = 1.25f, level_view_.stand = true;
-        level_view_.textured = kept.textured, level_view_.lighting = kept.lighting, level_view_.hidden = kept.hidden;
-        level_view_.bright = kept.bright;
-        model_dirty_ = true;
-    }
-    const ImGuiViewport *view = ImGui::GetMainViewport();
-    const float list_width = std::max(260 * scale_, view->Size.x * 0.26f);
-    ImGui::BeginChild("levels", {list_width, 0}, ImGuiChildFlags_Borders);
-    if (!models_->ready()) {
-        ImGui::TextDisabled("Reading the game's archive...");
-        ImGui::ProgressBar(models_->progress());
-    } else {
-        const auto &entries = models_->entries();
-        for (std::size_t i = 0; i < entries.size(); ++i) {
-            const ModelEntry &level = entries[i];
-            if (level.group != ModelGroup::Levels || level.label.empty()) continue;
-            char label[160];
-            std::snprintf(label, sizeof label, "%s##%zu", level.label.c_str(), i);
-            if (ImGui::Selectable(label, i == level_index_)) show_level(i);
-            ImGui::SetItemTooltip("%s", level.name.c_str());
+        const BoardInfo &info = boards_[board_index_];
+        if (step_font != nullptr) ImGui::PushFont(step_font);
+        ImGui::TextUnformatted(info.name.c_str());
+        if (step_font != nullptr) ImGui::PopFont();
+        ImGui::TextDisabled("peggle/levels/%s.dat%s%s%s", info.file.c_str(),
+                            info.stage > 0 ? ("  ·  Stage " + std::to_string(info.stage)).c_str() : "  ·  Not in Adventure",
+                            info.stage_name.empty() ? "" : (" (" + info.stage_name + ")").c_str(),
+                            info.master.empty() ? "" : ("  ·  " + info.master).c_str());
+        if (board_) {
+            ImGui::TextColored({0.45f, 0.78f, 1.f, 1.f}, "%d blue", board_->count(PegColour::Blue));
+            ImGui::SameLine();
+            ImGui::TextColored({1.f, 0.56f, 0.22f, 1.f}, "%d orange", board_->count(PegColour::Orange));
+            ImGui::SameLine();
+            ImGui::TextColored({0.82f, 0.48f, 1.f, 1.f}, "%d purple", board_->count(PegColour::Purple));
+            ImGui::SameLine();
+            ImGui::TextColored({0.38f, 0.90f, 0.55f, 1.f}, "%d green", board_->count(PegColour::Green));
+            if (board_->unread > 0) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("(%d unknown piece%s skipped)", board_->unread, board_->unread == 1 ? "" : "s");
+            }
+            bool changed = false;
+            changed |= ImGui::Checkbox("Background", &board_look_.background);
+            ImGui::SameLine();
+            changed |= ImGui::Checkbox("Walls & bricks", &board_look_.walls);
+            ImGui::SameLine();
+            changed |= ImGui::Checkbox("Moving pieces", &board_look_.paths);
+            ImGui::BeginDisabled(!board_has_thumb_);
+            changed |= ImGui::Checkbox("Game thumbnail", &board_show_thumb_);
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(90 * scale_);
+            changed |= ImGui::SliderInt("##scale", &board_look_.scale, 1, 4, "%dx");
+            ImGui::SetItemTooltip("Drawing resolution (multiple of the PSP background).");
+            if (changed) redraw_board();
+            const fs::path folder = where_.data / "exports" / "boards";
+            ImGui::SameLine();
+            if (board_image_ && ImGui::Button("Save as PNG")) {
+                const std::vector<std::uint8_t> png = encode_png(*board_image_);
+                const fs::path out = folder / (file_stem(info.file) + ".png");
+                if (write_bytes(out, png.data(), png.size())) {
+                    archive_folder_ = folder;
+                    archive_message_ = "Saved " + out.string();
+                }
+            }
+            archive_note();
+            if (board_image_ && board_texture_ != nullptr) {
+                const ImVec2 room = ImGui::GetContentRegionAvail();
+                const float fit = std::min(room.x / board_image_->width, room.y / board_image_->height);
+                const ImVec2 size{board_image_->width * fit, board_image_->height * fit};
+                const ImVec2 origin = ImGui::GetCursorScreenPos();
+                const ImVec2 a{origin.x + std::max(0.f, (room.x - size.x) / 2.f), origin.y + std::max(0.f, (room.y - size.y) / 2.f)};
+                ImGui::GetWindowDrawList()->AddImage(reinterpret_cast<ImTextureID>(board_texture_), a, {a.x + size.x, a.y + size.y});
+            } else {
+                ImGui::TextDisabled("This board could not be drawn.");
+            }
+        } else {
+            ImGui::TextColored({1.f, 0.6f, 0.4f, 1.f}, "%s", board_error_.empty() ? "Could not read this board." : board_error_.c_str());
         }
     }
     ImGui::EndChild();
-    ImGui::SameLine();
-    ImGui::BeginChild("level view", {0, 0}, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    const std::string name = level_index_ < models_->entries().size() ? models_->entries()[level_index_].name : std::string();
-    if (level_loading_.valid()) {
-        ImGui::TextDisabled("Building %s...", name.c_str());
-    } else if (level_) {
-        bool changed = false;
-        bool shadow = (level_view_.hidden & 2u) == 0u;
-        if (ImGui::Checkbox("Shadow", &shadow)) level_view_.hidden ^= 2u, changed = true;
-        ImGui::SetItemTooltip("The level's shadow: a second model the game lays over it, darkening.");
-        ImGui::SameLine();
-        changed |= ImGui::Checkbox("Textures", &level_view_.textured);
-        ImGui::SameLine();
-        changed |= ImGui::Checkbox("Light", &level_view_.lighting);
-        ImGui::SameLine();
-        changed |= ImGui::Checkbox("Wireframe", &level_view_.wireframe);
-        ImGui::SameLine();
-        bool bright = level_view_.bright > 1.f;
-        if (ImGui::Checkbox("Bright", &bright)) level_view_.bright = bright ? 2.f : 1.f, changed = true;
-        ImGui::SetItemTooltip("The levels' light is baked into their vertices, dim; the PSP usually draws it twice as bright.\nUntick to see it as stored.");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(150 * scale_);
-        changed |= ImGui::SliderFloat("##cut", &level_view_.cut, 0.05f, 1.f, level_view_.cut >= 1.f ? "Cut: off" : "Cut: %.2f");
-        ImGui::SetItemTooltip("Cut away the top: leaves out what is above that height, like a roof\nlifted off a model.");
-        ImGui::SameLine();
-        if (ImGui::Button("Reset view")) {
-            const ModelView kept = level_view_;
-            level_view_ = ModelView{};
-            level_view_.pitch = 0.75f, level_view_.zoom = 1.25f, level_view_.stand = true;
-            level_view_.hidden = kept.hidden, level_view_.textured = kept.textured, level_view_.lighting = kept.lighting;
-            level_view_.bright = kept.bright;
-            changed = true;
-        }
-        if (ImGui::Button("Export for Blender")) export_model(*level_, name, level_view_.hidden);
-        ImGui::SetItemTooltip("Saves the level as shown as a .glb with its textures:\nin Blender, File > Import > glTF 2.0.");
-        if (changed) model_dirty_ = true;
-        ImGui::SameLine();
-        export_note();
-        if (export_message_.empty()) ImGui::NewLine();
-        std::size_t triangles = 0u;
-        for (const Model::Batch &batch : level_->batches) triangles += batch.triangles.size() / 3u;
-        ImGui::TextDisabled("%s   %zu vertices, %zu triangles, %zu textures", name.c_str(), level_->vertices.size(), triangles,
-                            level_->textures.size());
-        view_canvas(*level_, level_view_);
-    } else if (!level_error_.empty()) {
-        ImGui::TextColored({1.f, 0.6f, 0.4f, 1.f}, "%s: %s", name.c_str(), level_error_.c_str());
-    } else {
-        ImGui::TextWrapped("Choose a level: the tower's floors, their boss rooms, the arenas and H.E.A.V.E.N. "
-                           "Drag to turn it, right-drag to move it, wheel to zoom.");
-    }
-    ImGui::EndChild();
-}
-
-// The picture of `model`, filling what is left of the window.
-void Window::view_canvas(const Model &model, ModelView &view, const std::vector<Model::Vertex> *posed) {
-    const ImVec2 area = ImGui::GetContentRegionAvail();
-    const int width = std::max(16, static_cast<int>(area.x)), height = std::max(16, static_cast<int>(area.y));
-    // The overlay's buttons sit on top of the picture: let them take the clicks.
-    ImGui::SetNextItemAllowOverlap();
-    ImGui::InvisibleButton("canvas", {static_cast<float>(width), static_cast<float>(height)},
-                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
-    const ImVec2 corner = ImGui::GetItemRectMin();
-    const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
-    ImGuiIO &io = ImGui::GetIO();
-    // The three moves, in screen pixels (zoom: in steps, + is closer).
-    const auto turn = [&](float dx, float dy) {
-        view.yaw += dx * 0.01f;
-        view.pitch = std::clamp(view.pitch + dy * 0.01f, -1.55f, 1.55f);
-        model_dirty_ = true;
-    };
-    const auto move = [&](float dx, float dy) {
-        view.pan[0] -= dx / static_cast<float>(height) * 2.f / view.zoom;
-        view.pan[1] += dy / static_cast<float>(height) * 2.f / view.zoom;
-        model_dirty_ = true;
-    };
-    const auto zoom = [&](float steps) {
-        view.zoom = std::clamp(view.zoom * std::pow(1.15f, steps), 0.1f, 40.f);
-        model_dirty_ = true;
-    };
-    // Dragging. With a mouse: left turns, right moves. On a laptop's trackpad a right
-    // drag is awkward, so Shift+drag also moves and Ctrl+drag zooms.
-    if (active && (io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f)) {
-        if (ImGui::IsMouseDown(ImGuiMouseButton_Right) || io.KeyShift) move(io.MouseDelta.x, io.MouseDelta.y);
-        else if (io.KeyCtrl) zoom(-io.MouseDelta.y * 0.05f);
-        else turn(io.MouseDelta.x, io.MouseDelta.y);
-    }
-    // Scrolling. A mouse wheel moves in whole clicks, straight up and down: it zooms.
-    // A trackpad's two fingers scroll in small steps and sideways too: they turn
-    // (Shift: move, Ctrl: zoom), like in Blender or a map.
-    if (hovered && (io.MouseWheel != 0.f || io.MouseWheelH != 0.f)) {
-        const bool trackpad = io.MouseWheelH != 0.f || std::fabs(io.MouseWheel - std::round(io.MouseWheel)) > 0.01f;
-        if (io.KeyCtrl || (!trackpad && !io.KeyShift)) zoom(io.MouseWheel);
-        else if (io.KeyShift) move(io.MouseWheelH * 25.f, io.MouseWheel * 25.f);
-        else turn(io.MouseWheelH * 25.f, io.MouseWheel * 25.f);
-    }
-    // The keyboard, while the pointer is over the picture: arrows turn, + and - zoom.
-    if (hovered) {
-        if (ImGui::IsKeyDown(ImGuiKey_LeftArrow)) turn(-4.f, 0.f);
-        if (ImGui::IsKeyDown(ImGuiKey_RightArrow)) turn(4.f, 0.f);
-        if (ImGui::IsKeyDown(ImGuiKey_UpArrow)) turn(0.f, -4.f);
-        if (ImGui::IsKeyDown(ImGuiKey_DownArrow)) turn(0.f, 4.f);
-        if (ImGui::IsKeyDown(ImGuiKey_Equal) || ImGui::IsKeyDown(ImGuiKey_KeypadAdd)) zoom(0.15f);
-        if (ImGui::IsKeyDown(ImGuiKey_Minus) || ImGui::IsKeyDown(ImGuiKey_KeypadSubtract)) zoom(-0.15f);
-    }
-    if (model_texture_ == nullptr || model_texture_size_[0] != width || model_texture_size_[1] != height) {
-        if (model_texture_ != nullptr) SDL_DestroyTexture(model_texture_);
-        model_texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, width, height);
-        model_texture_size_[0] = width, model_texture_size_[1] = height;
-        model_dirty_ = true;
-    }
-    if (model_dirty_ && model_texture_ != nullptr) {
-        render_model(model, view, width, height, model_pixels_, posed);
-        SDL_UpdateTexture(model_texture_, nullptr, model_pixels_.data(), width * 4);
-        model_dirty_ = false;
-    }
-    if (model_texture_ != nullptr)
-        ImGui::GetWindowDrawList()->AddImage(reinterpret_cast<ImTextureID>(model_texture_), corner,
-                                             {corner.x + width, corner.y + height});
-    // A row of buttons along the bottom, for a trackpad (or no mouse at all): hold one to keep going.
-    const ImVec2 after = ImGui::GetCursorScreenPos();
-    const float pad = 6.f * scale_, button = ImGui::GetFrameHeight();
-    ImGui::SetCursorScreenPos({corner.x + pad, corner.y + height - pad - button});
-    ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, true);
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.1f, 0.1f, 0.12f, 0.55f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {3.f * scale_, 0.f});
-    const auto pressed = [&](const char *label, const char *tip) {
-        const bool click = ImGui::Button(label, {button, button});
-        ImGui::SetItemTooltip("%s", tip);
-        ImGui::SameLine();
-        return click;
-    };
-    if (pressed("<##turn left", "Turn left")) turn(-12.f, 0.f);
-    if (pressed(">##turn right", "Turn right")) turn(12.f, 0.f);
-    if (pressed("^##turn up", "Turn up")) turn(0.f, -12.f);
-    if (pressed("v##turn down", "Turn down")) turn(0.f, 12.f);
-    if (pressed("+##zoom in", "Closer")) zoom(0.6f);
-    if (pressed("-##zoom out", "Further")) zoom(-0.6f);
-    ImGui::PopItemFlag();
-    ImGui::Button("?##view help", {button, button});
-    ImGui::SetItemTooltip("Mouse: drag to turn, right-drag to move, wheel to zoom.\n"
-                          "Trackpad: drag or scroll with two fingers to turn,\n"
-                          "Shift + drag or scroll to move, Ctrl + drag or scroll to zoom.\n"
-                          "Keyboard, with the pointer here: arrows turn, + and - zoom.");
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-    ImGui::SetCursorScreenPos(after);
-}
-
-void Window::export_model(const Model &model, const std::string &name, unsigned hidden) {
-    std::string stem = name.empty() ? std::string("model") : name;
-    for (char &c : stem)
-        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') c = '_';
-    const fs::path file = where_.data / "exports" / "models" / (stem + ".glb");
-    const std::string error = export_glb(model, hidden, file);
-    export_file_ = error.empty() ? file : fs::path();
-    export_message_ = error.empty() ? "Saved " + file.string() : error;
-}
-
-// Where the last export went, with a button to open its folder.
-void Window::export_note() {
-    if (export_message_.empty()) return;
-    ImGui::TextColored(export_file_.empty() ? ImVec4(1.f, 0.6f, 0.4f, 1.f) : ImVec4(0.6f, 0.9f, 0.6f, 1.f), "%s",
-                       export_message_.c_str());
-    if (!export_file_.empty()) {
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Open folder")) open_url(export_file_.parent_path().string());
-    }
+    ImGui::End();
 }
 
 // ---- The sound test (sounds.hpp)
@@ -2076,13 +1507,19 @@ void Window::export_note() {
 void Window::play_sound(std::size_t index) {
     stop_sound();
     sound_index_ = index;
-    if (!mixer_ || !mixer_->open() || archive_ == nullptr) return;
+    if (!mixer_ || !mixer_->open()) return;
     const SoundEntry entry = sounds_[index];
     GameArchive *archive = archive_.get();
     sound_job_ = std::async(std::launch::async, [entry, archive]() -> std::vector<float> {
+        if (entry.music) {
+            if (!entry.file.empty()) return decode_music(entry.file);
+            if (archive == nullptr) return {};
+            const ArchiveEntry *file = archive->find(entry.number);
+            return file != nullptr ? decode_music(archive->read(*file)) : std::vector<float>{};
+        }
+        if (archive == nullptr) return {};
         const ArchiveEntry *file = archive->find(entry.number);
         if (file == nullptr) return {};
-        if (entry.music) return decode_music(archive->read(*file));
         const std::vector<std::uint8_t> bytes = archive->read(*file, entry.offset, entry.size);
         const std::optional<Sound> sound = decode_vag(bytes.data(), bytes.size());
         return sound ? sound_for_mixer(*sound) : std::vector<float>{};
@@ -2195,8 +1632,9 @@ void Window::sound_page() {
         ImGui::TextUnformatted(entry.name.c_str());
         if (step_font != nullptr) ImGui::PopFont();
         if (entry.music)
-            ImGui::TextDisabled("Music  ·  ATRAC3plus, stereo  ·  archive file %d%s%s", entry.number,
-                                entry.code.empty() ? "" : "  ·  the program calls it ", entry.code.c_str());
+            ImGui::TextDisabled("Music  ·  ATRAC3plus, stereo  ·  %s",
+                                !entry.file.empty() ? ("music/" + entry.file.filename().string()).c_str()
+                                                    : ("archive file " + std::to_string(entry.number)).c_str());
         else ImGui::TextDisabled("Sound effect  ·  %.1f seconds, %u Hz, mono (PSP ADPCM)", entry.seconds, entry.rate);
         const float progress = sound_playing_ && sound_frames_ != 0u && mixer_
             ? std::min(1.f, static_cast<float>(mixer_->movie_played()) / static_cast<float>(sound_frames_)) : 0.f;
@@ -2211,6 +1649,12 @@ void Window::sound_page() {
         const fs::path folder = where_.data / "exports" / "sounds";
         GameArchive *archive = archive_.get();
         const auto save = [archive, folder](const SoundEntry &e) {
+            if (e.music && !e.file.empty()) {
+                std::error_code ignored;
+                fs::create_directories(folder / "music", ignored);
+                fs::copy_file(e.file, folder / "music" / (file_stem(e.name) + ".at3"), fs::copy_options::overwrite_existing, ignored);
+                return;
+            }
             const ArchiveEntry *file = archive != nullptr ? archive->find(e.number) : nullptr;
             if (file == nullptr) return;
             if (e.music) {
@@ -2282,8 +1726,10 @@ void Window::game_text(const std::string &text, float width) {
         if (from < word.size()) each(word.substr(from), 0);
     };
     const ImU32 text_colour = ImGui::GetColorU32(ImGuiCol_Text);
+    std::size_t start = 0;
+    while (start < text.size() && (text[start] == '\n' || text[start] == '\r')) ++start;
     float x = 0.f, y = 0.f;
-    for (std::size_t i = 0; i < text.size();) {
+    for (std::size_t i = start; i < text.size();) {
         if (text[i] == '\n') {
             x = 0.f, y += line_h, ++i;
             continue;
@@ -2354,7 +1800,7 @@ void Window::text_page() {
         if (ImGui::Selectable("Every book", text_book_ < 0)) text_book_ = -1;
         for (int b = 0; b < static_cast<int>(books_.size()); ++b) {
             if (ImGui::Selectable(books_[b].title.c_str(), b == text_book_)) text_book_ = b;
-            ImGui::SetItemTooltip("%s\n%zu lines, archive file %d", books_[b].about.c_str(), books_[b].lines.size(), books_[b].number);
+            ImGui::SetItemTooltip("%s\n%zu lines, %s", books_[b].about.c_str(), books_[b].lines.size(), books_[b].file.c_str());
         }
         ImGui::EndCombo();
     }
@@ -2386,6 +1832,8 @@ void Window::text_page() {
             const TextLine &line = books_[shown[i].first].lines[shown[i].second];
             std::string label = plain_text(line.text[text_language_].empty() ? line.text[0] : line.text[text_language_]);
             std::replace(label.begin(), label.end(), '\n', ' ');
+            const std::size_t first = label.find_first_not_of(" \t\r");
+            if (first != std::string::npos) label.erase(0, first);
             if (label.size() > 90u) label = label.substr(0, 88u) + "...";
             ImGui::PushID(i);
             if (ImGui::Selectable(label.empty() ? "(empty)" : label.c_str(), shown[i] == text_line_)) text_line_ = shown[i];
@@ -2425,7 +1873,7 @@ void Window::text_page() {
         text_line_.second < static_cast<int>(books_[text_line_.first].lines.size())) {
         const TextBook &book = books_[text_line_.first];
         const TextLine &line = book.lines[text_line_.second];
-        ImGui::TextDisabled("%s  ·  line %d  ·  archive file %d", book.title.c_str(), line.record, book.number);
+        ImGui::TextDisabled("%s  ·  line %d  ·  %s", book.title.c_str(), line.record, book.file.c_str());
         const float width = ImGui::GetContentRegionAvail().x;
         for (int l = 0; l < kLanguages; ++l) {
             if (line.text[l].empty()) continue;
@@ -2437,7 +1885,7 @@ void Window::text_page() {
         }
     } else {
         ImGui::TextWrapped("The game's %zu lines of text, each in English, French, German, Italian and Spanish: the "
-                           "dialogue, the tutorial, the robots' parts, the in-game manual and the story's scripts. "
+                           "boards' names, the masters' powers and tips, the trophies, and strings.xml. "
                            "Pick one to read it in every language; the PSP's buttons are drawn as the game shows them.",
                            total);
     }
@@ -2445,77 +1893,14 @@ void Window::text_page() {
     ImGui::End();
 }
 
-// ---- The Unused room: what the US disc carries but never shows
-
-namespace {
-
-// A PARAM.SFO's text values (TITLE, DISC_ID...).
-std::map<std::string, std::string> sfo_values(const std::uint8_t *d, std::size_t size) {
-    std::map<std::string, std::string> out;
-    if (size < 20u || std::memcmp(d, "\0PSF", 4) != 0) return out;
-    const auto u16 = [&](std::size_t at) { return static_cast<std::uint32_t>(d[at] | (d[at + 1] << 8u)); };
-    const auto u32 = [&](std::size_t at) { return u16(at) | (u16(at + 2) << 16u); };
-    const std::uint32_t keys = u32(8), values = u32(12), count = u32(16);
-    for (std::uint32_t i = 0; i < count && 20u + 16u * i + 16u <= size; ++i) {
-        const std::size_t row = 20u + 16u * i;
-        const std::size_t key = keys + u16(row), value = values + u32(row + 12);
-        if (key >= size || value >= size || u16(row + 2) != 0x0204u) continue;  // text values only
-        const std::size_t length = std::min<std::size_t>(u32(row + 4), size - value);
-        out[reinterpret_cast<const char *>(d + key)] = std::string(reinterpret_cast<const char *>(d + value), strnlen(reinterpret_cast<const char *>(d + value), length));
-    }
-    return out;
-}
-
-}  // namespace
+// ---- The Unused room: what the disc carries but does not show
 
 void Window::unused_page() {
     if (!unused_read_ && archive_ != nullptr) {
         unused_read_ = true;
-        int gap_start = -1;
-        for (const ArchiveEntry &entry : archive_->entries()) {
-            if (entry.size == 0u) {
-                ++unused_empty_;
-                if (gap_start < 0) gap_start = entry.number;
-                continue;
-            }
-            if (gap_start >= 0) unused_gaps_.emplace_back(gap_start, entry.number - 1), gap_start = -1;
-            if (entry.magic == std::array<char, 4>{'\0', 'P', 'B', 'P'}) {
-                const std::vector<std::uint8_t> head = archive_->read(entry, 0u, std::min<std::uint32_t>(entry.size, 0x400u));
-                if (head.size() < 0x28u) continue;
-                const std::uint32_t from = head[8] | (head[9] << 8u) | (head[10] << 16u), to = head[12] | (head[13] << 8u) | (head[14] << 16u);
-                if (from >= to || to > head.size()) continue;
-                const auto values = sfo_values(head.data() + from, to - from);
-                const auto value = [&](const char *key) { const auto it = values.find(key); return it != values.end() ? it->second : std::string(); };
-                const std::string id = value("DISC_ID");
-                unused_programs_.push_back({entry.number, value("TITLE"), id, value("DISC_VERSION"),
-                                            id.rfind("ULUS", 0) == 0 ? "North America" : id.rfind("ULES", 0) == 0 ? "Europe" : "?", entry.size});
-            }
-        }
-        if (gap_start >= 0) unused_gaps_.emplace_back(gap_start, archive_->entries().back().number);
-        // The European title logo (tlogo_eu), in a file of its own.
-        if (const ArchiveEntry *logo = archive_->find(12)) {
-            const std::vector<std::uint8_t> bytes = archive_->read(*logo);
-            const std::string_view all(reinterpret_cast<const char *>(bytes.data()), bytes.size());
-            if (const std::size_t at = all.find("MIG.00.1PSP"); at != std::string_view::npos)
-                unused_logo_ = decode_gim(bytes.data() + at, bytes.size() - at);
-        }
-        // A line of Japanese left in the English manual's text, in the font's codes.
-        if (const ArchiveEntry *manual = archive_->find(28)) {
-            const std::vector<std::uint8_t> bytes = archive_->read(*manual);
-            if (bytes.size() > 16u) {
-                const std::uint32_t at = bytes[8] | (bytes[9] << 8u) | (bytes[10] << 16u);
-                if (at + 0x1Au < bytes.size()) {
-                    const std::size_t length = bytes[at + 0x18] | (bytes[at + 0x19] << 8u);
-                    char code[8];
-                    for (std::size_t i = 0; i < length && at + 0x1Au + 2 * i + 1 < bytes.size(); ++i) {
-                        const unsigned c = bytes[at + 0x1A + 2 * i] | (bytes[at + 0x1B + 2 * i] << 8u);
-                        if (c == 0u) break;
-                        std::snprintf(code, sizeof code, "%04X ", c);
-                        unused_japanese_ += code;
-                    }
-                }
-            }
-        }
+        unused_strings_ = read_unused_strings(*archive_);
+        for (const BoardInfo &b : list_boards(*archive_))
+            if (!b.in_game) unused_boards_.push_back(b);
     }
     const ImGuiViewport *view = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(view->Pos);
@@ -2523,8 +1908,6 @@ void Window::unused_page() {
     ImGui::Begin("Unused", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     if (ImGui::Button("Back") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) {
         unused_open_ = false;
-        if (unused_logo_texture_ != nullptr) SDL_DestroyTexture(unused_logo_texture_);
-        unused_logo_texture_ = nullptr;
         ImGui::End();
         return;
     }
@@ -2532,7 +1915,7 @@ void Window::unused_page() {
     if (step_font != nullptr) ImGui::PushFont(step_font);
     ImGui::TextUnformatted("Unused");
     if (step_font != nullptr) ImGui::PopFont();
-    ImGui::TextDisabled("What the North American disc carries but never shows.");
+    ImGui::TextDisabled("What the disc carries but does not show in the game.");
     if (!ImGui::BeginTabBar("unused")) {
         ImGui::End();
         return;
@@ -2552,58 +1935,43 @@ void Window::unused_page() {
     const auto heading = [&](const char *title) {
         ImGui::Spacing();
         if (step_font != nullptr) ImGui::PushFont(step_font);
-        ImGui::TextColored({1.f, 0.55f, 0.45f, 1.f}, "%s", title);
+        ImGui::TextColored({1.f, 0.72f, 0.35f, 1.f}, "%s", title);
         if (step_font != nullptr) ImGui::PopFont();
     };
 
-    heading("Europe's pieces, on an American disc");
-    ImGui::TextWrapped("Rengoku II lets a friend without the game play along: the PSP sends a small program to theirs "
-                       "(Game Sharing). The disc holds two of those programs: the American one and the European "
-                       "release's, which an American disc has no reason to send. Both releases were evidently built "
-                       "together.");
-    for (const SharedProgram &program : unused_programs_)
-        ImGui::BulletText("%s %s, version %s (%s): %.1f MB, archive file %d%s", program.title.c_str(), program.id.c_str(),
-                          program.version.c_str(), program.region.c_str(), program.size / 1048576.0, program.number,
-                          program.region == "Europe" ? "  - Europe's" : "");
-    if (unused_logo_) {
-        ImGui::TextWrapped("The European release's title logo (tlogo_eu) is here too, next to the American one (tlogo_us):");
-        if (unused_logo_texture_ == nullptr) unused_logo_texture_ = texture_of(*unused_logo_);
-        if (unused_logo_texture_ != nullptr) {
-            const float w = std::min(width * 0.6f, static_cast<float>(unused_logo_->width) * scale_);
-            const float h = w * static_cast<float>(unused_logo_->height) / static_cast<float>(unused_logo_->width);
-            const ImVec2 corner = ImGui::GetCursorScreenPos();
-            checkerboard(ImGui::GetWindowDrawList(), corner, {corner.x + w, corner.y + h}, 8 * scale_);
-            ImGui::Image(reinterpret_cast<ImTextureID>(unused_logo_texture_), {w, h});
+    heading("Boards outside Adventure");
+    if (unused_boards_.empty()) {
+        ImGui::TextWrapped("Every board in peggle.xpr is mentioned in stages.cfg.");
+    } else {
+        ImGui::TextWrapped("These %zu board file%s sit in peggle.xpr/levels, but stages.cfg does not list %s outside comments:",
+                           unused_boards_.size(), unused_boards_.size() == 1u ? "" : "s",
+                           unused_boards_.size() == 1u ? "it" : "them");
+        for (const BoardInfo &b : unused_boards_) {
+            ImGui::BulletText("%s  (levels/%s.dat)", b.name.c_str(), b.file.c_str());
+            ImGui::SameLine();
+            ImGui::PushID(b.file.c_str());
+            if (ImGui::SmallButton("Open in Boards")) {
+                boards_open_ = true;
+                shot_board_ = b.file;
+            }
+            ImGui::PopID();
         }
     }
 
-    heading("Stand-ins");
-    ImGui::TextWrapped("Placeholders the developers left: two empty models in the items' package, and the texture "
-                       "every robot part names, dmy.bmp, which is not on the disc: the parts' real skins come in a "
-                       "picture list after each model, and the game swaps them in.");
-    if (ImGui::Button("See dummy_00 in Models")) models_open_ = true, shot_model_ = "dummy_00";
-    ImGui::SameLine();
-    if (ImGui::Button("See a robot part")) models_open_ = true, shot_model_ = "ch00_00B";
-
-    if (!unused_japanese_.empty()) {
-        heading("A line of Japanese");
-        ImGui::TextWrapped("The first line of the English manual's text table is still Japanese, written in the codes of "
-                           "the Japanese font, which the American game does not load. As stored:");
-        ImGui::TextDisabled("%s", unused_japanese_.c_str());
+    heading("Commented-out lines in strings.xml");
+    if (unused_strings_.empty()) {
+        ImGui::TextWrapped("No commented-out strings were found in en/strings.xml.");
+    } else {
+        ImGui::TextWrapped("PopCap shared strings.xml across the console versions and turned %zu line%s off in comments "
+                           "(for example, Xbox LIVE leaderboards):",
+                           unused_strings_.size(), unused_strings_.size() == 1u ? "" : "s");
+        for (const UnusedString &line : unused_strings_) {
+            ImGui::Spacing();
+            if (!line.note.empty()) ImGui::TextDisabled("%s", line.note.c_str());
+            ImGui::BulletText("%s", plain_text(line.text).c_str());
+        }
     }
 
-    heading("Empty numbers");
-    ImGui::TextWrapped("The archive's index has %zu numbers but only %zu files: %zu numbers are reserved and empty, in "
-                       "%zu runs. They show how the developers laid out the files (movies, music, scenes, models) "
-                       "and left room for more.",
-                       archive_ != nullptr ? archive_->entries().size() : 0u,
-                       archive_ != nullptr ? archive_->entries().size() - unused_empty_ : 0u, unused_empty_, unused_gaps_.size());
-    std::string runs;
-    for (std::size_t i = 0; i < unused_gaps_.size() && i < 40u; ++i)
-        runs += (i != 0u ? ", " : "") + std::to_string(unused_gaps_[i].first) +
-                (unused_gaps_[i].second != unused_gaps_[i].first ? "-" + std::to_string(unused_gaps_[i].second) : "");
-    if (unused_gaps_.size() > 40u) runs += ", ...";
-    ImGui::TextDisabled("%s", runs.c_str());
     ImGui::PopTextWrapPos();
     ImGui::EndChild();
     ImGui::EndTabItem();
@@ -2647,9 +2015,8 @@ void Window::unused_leftovers_tab() {
             ? "Saved " + file.string() : "Could not write " + file.string();
     }
     ImGui::PushTextWrapPos(0.f);
-    ImGui::TextDisabled("%zu line%s of text from the game's program: error messages for its developers, the paths of "
-                        "their source files (the American game was built from a folder called \"eu\"), the names of its "
-                        "parts and its music, and the messages for the player, the original Japanese ones among them.",
+    ImGui::TextDisabled("%zu line%s of text from the game's program: error messages, source paths "
+                        "(D:\\Projects\\PopCap\\PegglePSP), internal names, and messages for the player.",
                         shown.size(), shown.size() == 1u ? "" : "s");
     if (!leftover_message_.empty()) ImGui::TextDisabled("%s", leftover_message_.c_str());
     ImGui::PopTextWrapPos();
@@ -2865,7 +2232,7 @@ void Window::history_page() {
     ImGui::SameLine();
     if (step_font != nullptr) ImGui::PushFont(step_font);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("LEGO Harry Potter: Years 1-4");
+    ImGui::TextUnformatted("Peggle");
     if (step_font != nullptr) ImGui::PopFont();
     const auto &chapters = history_chapters();
 
@@ -3054,10 +2421,6 @@ void Window::frame() {
     }
 
     media_frame();
-    if (movie_ != nullptr) {
-        movie_player();
-        return;
-    }
     if (history_open_) {
         history_page();
         return;
@@ -3066,11 +2429,11 @@ void Window::frame() {
         texture_page();
         return;
     }
-    if (models_open_) {
-        model_viewer();
+    if (boards_open_) {
+        boards_page();
         return;
     }
-    if (unused_open_ && !models_open_) {
+    if (unused_open_ && !boards_open_) {
         unused_page();
         return;
     }
@@ -3103,8 +2466,8 @@ void Window::frame() {
     const float margin = 40 * scale_;
     float column = view->Size.x - 2 * margin;
     if (logo_ != nullptr) {
-        // A tall logo is narrowed so it never reaches the header.
-        const float width = std::min({290 * scale_, view->Size.x * 0.36f, view->Size.y * 0.7f * logo_size_.x / logo_size_.y});
+        // A tall logo is narrowed so it never reaches the header or the bottom bar.
+        const float width = std::min({200 * scale_, view->Size.x * 0.25f, view->Size.y * 0.48f * logo_size_.x / logo_size_.y});
         const float height = width * logo_size_.y / logo_size_.x;
         const ImVec2 corner{view->Pos.x + view->Size.x - margin - width, view->Pos.y + (view->Size.y - height) * 0.5f};
         ImGui::GetWindowDrawList()->AddImage(reinterpret_cast<ImTextureID>(logo_), corner,
@@ -3126,11 +2489,10 @@ void Window::frame() {
         if (ImGui::Button("Cancel")) worker_.progress.cancel = true;
     } else if (need_ == Need::Disc) {
         step("1. Choose your game");
-        ImGui::TextWrapped("The disc image (.iso) of your own copy of LEGO Harry Potter: Years 1-4 for PSP, USA "
-                           "version (ULUS-10500). You can also drop it on this window.");
+        ImGui::TextWrapped("The disc image (.iso) of your own copy of Peggle for PSP (NPEG-00038). "
+                           "You can also drop it on this window.");
         ImGui::BeginDisabled(picking);
         if (ImGui::Button("Choose .iso", button)) browse("Choose your game", "*.iso *.ISO");
-        studs();
         ImGui::EndDisabled();
         terminal_help("--disc /path/to/game.iso");
     } else if (need_ == Need::Executable) {
@@ -3149,7 +2511,6 @@ void Window::frame() {
         }
         ImGui::SameLine();
         if (ImGui::Button("Choose file", button)) browse("Choose the decrypted EBOOT", "*.BIN *.ELF *.bin *.elf");
-        studs();
         ImGui::EndDisabled();
         terminal_help("--eboot /path/to/EBOOT.BIN");
     } else if (need_ == Need::Build) {
@@ -3161,22 +2522,14 @@ void Window::frame() {
             message_.clear();
             worker_.run([this](Progress &progress) { build_game(where_, progress); });
         }
-        studs();
     } else {
         if (ImGui::Button("Play", button)) play_ = true;
-        studs();
         ImGui::SetItemDefaultFocus();
-        if (!movies_.empty()) {
-            ImGui::SameLine();
-            if (ImGui::Button("Movies", button)) open_movies_ = true;
-            ImGui::SetItemTooltip("Every cutscene in the game, year by year.");
-        }
-        if (ImGui::Button("Museum", {button.x, 0})) museum_open_ = true;
-        studs();
-        ImGui::SetItemTooltip("The game's story, every model and level, every picture and movie.");
+        ImGui::SameLine();
+        if (ImGui::Button("Museum", button)) museum_open_ = true;
+        ImGui::SetItemTooltip("Peggle's history, every board, sound, text line and texture.");
         ImGui::TextDisabled("In the game, F1 opens the settings.");
     }
-    movies_list();
     if (need_ != Need::Nothing && ImGui::SmallButton("Visit the museum meanwhile")) museum_open_ = true;
     if (!message_.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.75f, 0.4f, 1.f));
@@ -3188,7 +2541,24 @@ void Window::frame() {
     ImGui::SetCursorPosY(bottom - ImGui::GetFrameHeightWithSpacing());
     updates();
     ImGui::SetCursorPosY(bottom);
-    ImGui::TextDisabled("%s", where_.data.string().c_str());
+    {
+        const ImGuiStyle &st = ImGui::GetStyle();
+        const float box = ImGui::GetFrameHeight() + st.ItemInnerSpacing.x;
+        const float combo = (shuffle_ ? 230 : 170) * scale_;
+        const float right_w = (!tracks_.empty() || !music_.empty())
+                                  ? box + ImGui::CalcTextSize("Music").x + st.ItemSpacing.x + 90 * scale_ +
+                                        (tracks_.size() > 1u ? st.ItemSpacing.x + combo : 0.f) + st.ItemSpacing.x * 2.f
+                                  : 0.f;
+        const float avail = std::max(60.f, ImGui::GetWindowWidth() - 2 * st.WindowPadding.x - right_w);
+        const std::string full = where_.data.string();
+        std::string shown = full;
+        if (ImGui::CalcTextSize(shown.c_str()).x > avail) {
+            while (shown.size() > 8u && ImGui::CalcTextSize(("..." + shown).c_str()).x > avail) shown.erase(0, 1);
+            shown = "..." + shown;
+        }
+        ImGui::TextDisabled("%s", shown.c_str());
+        if (shown != full) ImGui::SetItemTooltip("%s", full.c_str());
+    }
     music_controls();
     ImGui::End();
 }
@@ -3203,9 +2573,6 @@ int Window::run() {
     if (check_at_start_) check_for_updates();
     // Tests: GAYUNICORN_SHOT_EBOOT_HELP opens the EBOOT steps.
     if (std::getenv("GAYUNICORN_SHOT_EBOOT_HELP") != nullptr) open_eboot_help_ = true;
-    // GAYUNICORN_MOVIE=<archive file>: plays that movie once the archive is read; GAYUNICORN_SHOT_MOVIES opens the list.
-    const char *shot_movie = std::getenv("GAYUNICORN_MOVIE");
-    if (std::getenv("GAYUNICORN_SHOT_MOVIES") != nullptr) open_movies_ = true;
     // GAYUNICORN_SHOT_TEXTURES=gallery[:<search>] | <name>: the Textures gallery, or one picture.
     const char *shot_texture = std::getenv("GAYUNICORN_SHOT_TEXTURES");
     if (shot_texture != nullptr) {
@@ -3231,7 +2598,7 @@ int Window::run() {
         text_line_ = {-2, 0};
     }
     if (std::getenv("GAYUNICORN_SHOT_COLLECTION") != nullptr) scans_open_ = true;
-    if (const char *model = std::getenv("GAYUNICORN_SHOT_MODELS")) models_open_ = true, shot_model_ = model;
+    if (const char *board = std::getenv("GAYUNICORN_SHOT_BOARDS")) boards_open_ = true, shot_board_ = board;
     // GAYUNICORN_SHOT_HISTORY=<chapter>: the History page at that chapter (from 1).
     if (const char *chapter = std::getenv("GAYUNICORN_SHOT_HISTORY")) {
         history_open_ = true;
@@ -3252,13 +2619,6 @@ int Window::run() {
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
-        if (shot_movie != nullptr && media_loaded_) {
-            for (const MovieFolder &folder : movies_)
-                for (const MovieFile &movie : folder.movies)
-                    if ((movie.file.empty() && movie.number == std::atoi(shot_movie)) || movie.note == std::string("cutscenes/") + shot_movie)
-                        play_movie(movie);
-            shot_movie = nullptr;
-        }
         if (shot_texture != nullptr && textures_ != nullptr && textures_->ready()) {
             const std::string wanted(shot_texture, std::strcspn(shot_texture, ":"));
             texture_gallery_ = wanted == "gallery";

@@ -20,7 +20,7 @@ endif()
 set(GAYUNICORN_VERSION "0.2.0")  # shown by the launcher and compared with releases
 # Where "Check for updates" looks: a GitHub repository (owner/name), or "off".
 set(GAYUNICORN_UPDATE_REPO "santiagoarce-rgb/GayUnicorn" CACHE STRING "GitHub repository the launcher updates from (off: no updates)")
-add_executable(GayUnicorn main.cpp setup.cpp iso_image.cpp update.cpp media.cpp fmv.cpp history.cpp archive.cpp catalog.cpp collection.cpp sounds.cpp program_text.cpp texts.cpp textures.cpp lz.cpp gmo.cpp fib.cpp fnmdl.cpp models.cpp ${LAUNCHER_PLATFORM})
+add_executable(GayUnicorn main.cpp setup.cpp iso_image.cpp update.cpp media.cpp fmv.cpp history.cpp archive.cpp boards.cpp catalog.cpp collection.cpp sounds.cpp program_text.cpp texts.cpp textures.cpp ${LAUNCHER_PLATFORM})
 target_compile_definitions(GayUnicorn PRIVATE GAYUNICORN_VERSION="${GAYUNICORN_VERSION}"
                            GAYUNICORN_UPDATE_REPO="${GAYUNICORN_UPDATE_REPO}")
 target_compile_options(GayUnicorn PRIVATE -Wall -Wextra)

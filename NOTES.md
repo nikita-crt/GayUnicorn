@@ -2,6 +2,19 @@
 
 Las entradas de Peggle van arriba; debajo sigue la bitácora heredada de Spooky Cerberus / Cyborg Kitty / Ocean Crab.
 
+## 2026-12-21 — launcher terminado (`launcher-wip`)
+
+- `profiles/peggle/launcher/CMakeLists.txt`: quitados `lz.cpp`, `gmo.cpp`, `fib.cpp`, `fnmdl.cpp`, `models.cpp` (LEGO/Rengoku); añadido `boards.cpp`. Se conserva `fmv.cpp` porque `media.cpp` lo incluye.
+- `profiles/peggle/launcher/main.cpp`:
+  - Quitados el reproductor de películas y el visor de modelos 3D; limpiadas las referencias a LEGO/Rengoku/`ULUS-10500` (ayuda de EBOOT actualizada a `NPEG-00038` / `NPEG00038.BIN`).
+  - Paleta y tarjetas redondeadas de Peggle/arcoíris (sin tachuelas de ladrillo).
+  - Sala **Boards** nueva (`boards.hpp`): lista con búsqueda y filtro por etapa (68 tableros, 13 fuera de `stages.cfg`), conteo de picos por color, toggles (`Background`, `Walls & bricks`, `Moving pieces`, `Game thumbnail` cacheado), escala 1×–4× y exportación a PNG.
+  - Sala **Unused**: tableros fuera de Adventure (con botón "Open in Boards") y líneas comentadas en `en/strings.xml`, además de la pestaña de texto del programa (`D:\Projects\PopCap\PegglePSP`).
+  - Corregido `Sounds` para música suelta (`entry.file` en lugar de `archive->find(-1)`), `Text` para usar `book.file` en lugar de `book.number` y recortar los saltos de línea iniciales en la vista previa y en `game_text()`, y `Textures` con los 6 grupos de Peggle (`Screens`, `Levels`, `Masters`, `Fonts`, `Languages`, `Other`).
+  - `--extract` adaptado para exportar tableros (PNG), texturas (PNG), efectos VAG (WAV) y música (`.at3`).
+  - Correcciones visuales vistas en capturas headless: ruta inferior recortada para no pisar los controles de música, cuadrícula del museo con 3 columnas y scroll, controles de Boards en dos filas, logo dibujado más chico y etiquetas de miniaturas en Textures con el nombre del archivo (sin el prefijo de carpeta).
+- Compilado limpio en `out/launcher` (`-DRENGOKU_LAUNCHER=ON`, 0 errores / 0 avisos en el launcher). Probado en headless con capturas de la pantalla principal, museo, Boards (`Level1`), Sounds (65 pistas + 81 efectos), Text (1296 líneas), Textures (911 imágenes), Unused (13 tableros fuera de `stages.cfg`) e History.
+
 ## 2026-12-20 — repo creado
 
 - **EBOOT**: cifrado (`~PSP`, `BOOT.BIN` en ceros); PPSSPP 1.20.4 con `[General] DumpFileTypes = 3` lo vuelca como
