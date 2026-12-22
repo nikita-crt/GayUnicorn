@@ -1,6 +1,7 @@
 <div align="center">
 
-<img src="docs/assets/gay-unicorn.png" alt="Gay Unicorn — hand-drawn logo: a unicorn with a rainbow mane, between the words Gay and Unicorn" width="300">
+<img width="325" height="541" alt="image" src="https://github.com/user-attachments/assets/38250eee-c89c-45de-967e-ad870cc5ca34" />
+
 
 # Gay Unicorn
 
