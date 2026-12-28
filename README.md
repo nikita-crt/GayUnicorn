@@ -13,6 +13,7 @@ The game's MIPS code is translated to C++ ahead of time and compiled for your CP
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
 ![Vulkan](https://img.shields.io/badge/graphics-Vulkan-AC162C?logo=vulkan&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Crab Recomps](https://img.shields.io/badge/Crab%20Recomps-PSP-e8453c)](https://github.com/topics/crab-recomps)
 
 </div>
 
@@ -85,10 +86,19 @@ F1 opens the settings menu.
 2. **Launcher and museum**: pick your ISO, build, play, and browse the game's files.
 3. **Make it nice**: high resolution, widescreen, 60 FPS, controller remapping.
 
+## Crab Recomps
+
+Gay Unicorn is part of **[Crab Recomps](https://github.com/topics/crab-recomps)**, a family of static PSP recompilations built on Ocean Crab's runtime:
+
+- **[Ocean Crab](https://github.com/nikita-crt/OceanCrab)** — *SpongeBob's Truth or Square*
+- **[Cyborg Kitty](https://github.com/nikita-crt/CyborgKitty)** — *Rengoku II: The Stairway to H.E.A.V.E.N.*
+- **[Spooky Cerberus](https://github.com/nikita-crt/SpookyCerberus)** — *LEGO Harry Potter: Years 1-4*
+- **Gay Unicorn** — *Peggle* (this repo)
+
 ## Credits
 
-- **[Spooky Cerberus](https://github.com/santiagoarce-rgb/SpookyCerberus)**, **[Cyborg Kitty](https://github.com/santiagoarce-rgb/CyborgKitty)**
-  and **[Ocean Crab](https://github.com/santiagoarce-rgb/OceanCrab) / PSPRecomp**: the translator and the runtime this
+- **[Spooky Cerberus](https://github.com/nikita-crt/SpookyCerberus)**, **[Cyborg Kitty](https://github.com/nikita-crt/CyborgKitty)**
+  and **[Ocean Crab](https://github.com/nikita-crt/OceanCrab) / PSPRecomp**: the translator and the runtime this
   project stands on.
 - The renderer, SDL layer and SAS audio come, through Ocean Crab, from
   [elmasas/lcs-recomp](https://github.com/elmasas/lcs-recomp) (MIT).
